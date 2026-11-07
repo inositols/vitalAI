@@ -125,9 +125,6 @@ class MemoryReminderRepository implements ReminderRepository {
   Future<void> addReminder(ReminderModel reminder) async => reminders.add(reminder);
 
   @override
-  Future<void> saveReminder(ReminderModel reminder) async => reminders.add(reminder);
-
-  @override
   Future<void> deleteReminder(String id, int patientId) async =>
       reminders.removeWhere((r) => r.id == id && r.patientId == patientId);
 

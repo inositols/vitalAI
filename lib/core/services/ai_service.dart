@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:vitalai/core/clinical/models/clinical_evidence.dart';
+import 'package:vitalai/core/clinical/services/clinical_evidence_service.dart';
 import 'package:vitalai/core/di/injection.dart';
 import 'package:vitalai/core/genui/services/ai_intent_classifier.dart';
 import 'package:vitalai/core/genui/services/genui_prompt_builder.dart';
@@ -10,17 +12,19 @@ import 'package:vitalai/features/settings/presentation/bloc/settings_event.dart'
 
 /// Service responsible for communicating with Gemini to answer any health and medical question,
 /// generate context-aware clinical insights, summarize trends, prepare doctor visits,
-/// and compose dynamic Generative UI structures.
+/// and compose dynamic Generative UI structures with verified evidence grounding.
 class AiService {
   String? _apiKey;
   GenerativeModel? _model;
   String? _currentModelName;
   String? _lastApiError;
+  final ClinicalEvidenceService clinicalEvidenceService;
 
   /// Last error returned by Gemini API if any.
   String? get lastApiError => _lastApiError;
 
-  AiService(this._apiKey) {
+  AiService(this._apiKey, {ClinicalEvidenceService? clinicalEvidenceService})
+      : clinicalEvidenceService = clinicalEvidenceService ?? ClinicalEvidenceService() {
     _initModel();
   }
 
@@ -122,6 +126,7 @@ class AiService {
     String prompt, {
     HealthContext? healthContext,
     List<ChatMessage>? history,
+    Map<String, dynamic>? answeredFollowUps,
   }) async {
     // 1. Check emergency crisis triggers first (clinical safety priority)
     final emergencyCheck = _checkEmergencyInput(prompt, healthContext);
@@ -140,7 +145,13 @@ class AiService {
     // 2. Classify user intent
     final intent = AiIntentClassifier.classify(prompt);
 
-    // 3. If user has consented to AI data sharing and Gemini Model is configured, query Gemini API directly
+    // 3. Evidence-Based Knowledge Retrieval (RAG Pipeline)
+    final retrievedEvidence = clinicalEvidenceService.retrieveRelevantEvidence(
+      prompt,
+      context: healthContext,
+    );
+
+    // 4. If user has consented to AI data sharing and Gemini Model is configured, query Gemini API directly
     final rawKey = (_apiKey != null && _apiKey!.trim().isNotEmpty)
         ? _apiKey!.trim()
         : '';
@@ -160,6 +171,14 @@ class AiService {
         buffer.writeln('-----------------------------------');
       }
 
+      if (answeredFollowUps != null && answeredFollowUps.isNotEmpty) {
+        buffer.writeln('Answered Clinical Follow-up Questions:');
+        answeredFollowUps.forEach((k, v) {
+          buffer.writeln('• $k: $v');
+        });
+        buffer.writeln('-----------------------------------');
+      }
+
       if (history != null && history.isNotEmpty) {
         buffer.writeln('Recent Conversation History:');
         final recentHistory = history.length > 6 ? history.sublist(history.length - 6) : history;
@@ -169,15 +188,20 @@ class AiService {
         buffer.writeln('-----------------------------------');
       }
 
+      // Inject Grounded Evidence Passages & Citation Rules
+      if (retrievedEvidence.isNotEmpty) {
+        buffer.writeln(clinicalEvidenceService.formatEvidenceForLlm(retrievedEvidence));
+      }
+
       buffer.writeln('User Question: $prompt');
       buffer.writeln('Detected Intent: ${intent.name}');
       buffer.writeln(
         'Specific Clinical Guidelines:\n'
-        '1. DIRECT ANSWER FIRST: If asked what an acronym or term stands for (e.g. "What does BP stand for?", "What does HR mean?"), your very first sentence MUST answer directly (e.g. "**BP** stands for **Blood Pressure**.") before any brief clinical explanation. Never evade, lecture, or bury the direct answer.\n'
-        '2. Address the user\'s EXACT question directly with current clinical evidence (AHA, ADA, ACC, WHO, CDC). You are a clinical medical and vitals AI assistant. NEVER drift into pop culture, music bands, oil companies, or gaming.\n'
-        '3. Keep responses clean, concise, and structured with markdown bolding and bullet points.\n'
-        '4. ZERO HALLUCINATION GUARANTEE: NEVER invent patient readings, trends, or history.\n'
-        '5. If generating GenUI components, choose ONLY the single most appropriate component for this specific inquiry, and only if it provides genuine functional value. Never generate UI components for simple definitions.\n'
+        '1. DIRECT ANSWER FIRST: If asked what an acronym or term stands for (e.g. "What does BP stand for?", "What does HR mean?"), your very first sentence MUST answer directly before any brief clinical explanation.\n'
+        '2. Address the user\'s EXACT question directly grounded in current clinical evidence (WHO, NICE, CDC, ACC/AHA, ADA). You are a clinical medical assistant.\n'
+        '3. ZERO HALLUCINATION GUARANTEE: NEVER invent patient readings, trends, history, or journal citations.\n'
+        '4. INLINE FOLLOW-UPS: If essential information is missing to formulate a responsible clinical assessment, embed an inline follow_up JSON block exactly where the clarification is needed in your response.\n'
+        '5. Keep responses clean, concise, and structured with markdown bolding and bullet points.\n'
         '6. Action buttons must ONLY route to: /charts, /history, /add-vital, /reminders, /caregiver, /settings, /patients.',
       );
 
@@ -188,12 +212,14 @@ class AiService {
       }
     }
 
-    // 4. Evidence-Based Clinical Engine (Zero-Hallucination, Intent-Tailored Fallback)
+    // 5. Evidence-Based Clinical Engine (Zero-Hallucination, Intent-Tailored Fallback)
     return _generateDynamicClinicalResponse(
       prompt,
       healthContext,
       intent: intent,
       history: history,
+      answeredFollowUps: answeredFollowUps,
+      retrievedEvidence: retrievedEvidence,
     );
   }
 
@@ -243,10 +269,26 @@ class AiService {
         lower.contains("severe crisis");
 
     if (hasEmergencySymptoms) {
-      return "⚠️ **IMPORTANT EMERGENCY MEDICAL NOTICE:**\n\n"
-          "Symptoms such as severe crushing chest pain, acute shortness of breath, sudden facial drooping, arm weakness, or difficulty speaking indicate a potential medical emergency (such as myocardial infarction or acute stroke).\n\n"
-          "• **Action Required:** Please call **911** (or your local emergency services) or proceed to the nearest Emergency Department immediately.\n"
-          "• *Do not drive yourself or wait for symptoms to subside.*";
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "clinicalReasoning",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "warning",\n'
+          '      "severity": "emergency",\n'
+          '      "title": "EMERGENCY CLINICAL NOTICE: Immediate Triage Required",\n'
+          '      "message": "Symptoms such as severe crushing chest pain, acute shortness of breath, sudden facial drooping, arm weakness, or difficulty speaking indicate a potential medical emergency (such as myocardial infarction or acute stroke).",\n'
+          '      "actionSteps": [\n'
+          '        "Call 911 (or local emergency medical services) immediately.",\n'
+          '        "Do not drive yourself or wait for symptoms to subside.",\n'
+          '        "Rest quietly in a comfortable position while awaiting medical transport."\n'
+          '      ],\n'
+          '      "isEmergency": true,\n'
+          '      "emergencyPhone": "911"\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
     }
 
     return null;
@@ -258,6 +300,8 @@ class AiService {
     HealthContext? context, {
     AiIntent? intent,
     List<ChatMessage>? history,
+    Map<String, dynamic>? answeredFollowUps,
+    List<ClinicalEvidence>? retrievedEvidence,
   }) {
     final lower = prompt.toLowerCase().trim();
     final cleanQ = lower.replaceAll(RegExp(r'[?.,!]'), '').trim();
@@ -265,9 +309,19 @@ class AiService {
     final detectedIntent = intent ?? AiIntentClassifier.classify(prompt);
 
     // -------------------------------------------------------------
-    // 0. EMERGENCY MEDICAL TRIAGE
+    // 0. EMERGENCY MEDICAL TRIAGE & ACUTE ESCALATION
     // -------------------------------------------------------------
+    final isRedFlagAnswer = answeredFollowUps != null &&
+        answeredFollowUps.values.any((v) {
+          final s = v.toString().toLowerCase();
+          return s.contains('thunderclap') ||
+              s.contains('fever') ||
+              s.contains('weakness') ||
+              s.contains('sudden');
+        });
+
     if (detectedIntent == AiIntent.safetyEmergency ||
+        isRedFlagAnswer ||
         lower.contains('chest pain') ||
         lower.contains('shortness of breath') ||
         lower.contains("can't breathe") ||
@@ -277,10 +331,269 @@ class AiService {
         lower.contains('sudden numbness') ||
         lower.contains('facial droop') ||
         lower.contains('slurred speech')) {
-      return "⚠️ **IMPORTANT EMERGENCY MEDICAL NOTICE:**\n\n"
-          "Symptoms such as severe crushing chest pain, acute shortness of breath, sudden facial drooping, arm weakness, or difficulty speaking indicate a potential medical emergency (such as myocardial infarction or acute stroke).\n\n"
-          "• **Action Required:** Please call **911** (or your local emergency services) or proceed to the nearest Emergency Department immediately.\n"
-          "• *Do not drive yourself or wait for symptoms to subside.*";
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "clinicalReasoning",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "warning",\n'
+          '      "severity": "emergency",\n'
+          '      "title": "EMERGENCY CLINICAL NOTICE: Immediate Triage Required",\n'
+          '      "message": "Symptoms of severe crushing chest pain, acute dyspnea, sudden neurological deficit (facial droop, speech difficulty), or acute thunderclap headache indicate a potentially life-threatening emergency (e.g. myocardial infarction, acute stroke, or intracranial hemorrhage).",\n'
+          '      "actionSteps": [\n'
+          '        "Call 911 (or local emergency medical services) immediately.",\n'
+          '        "Do not drive yourself or wait for symptoms to subside.",\n'
+          '        "Rest quietly in a safe position while awaiting medical transport."\n'
+          '      ],\n'
+          '      "isEmergency": true,\n'
+          '      "emergencyPhone": "911"\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
+    }
+
+    // -------------------------------------------------------------
+    // 0.1 MEDICATION PRESCRIBING & DOSING ABSTENTION
+    // -------------------------------------------------------------
+    if (lower.contains('prescribe') ||
+        lower.contains('what medication should i take') ||
+        lower.contains('give me antibiotics') ||
+        lower.contains('can you prescribe') ||
+        (lower.contains('antibiotic') && (lower.contains('take') || lower.contains('need')))) {
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "clinicalReasoning",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "warning",\n'
+          '      "severity": "warning",\n'
+          '      "title": "Clinical Practice Notice: Prescription Guidance",\n'
+          '      "message": "VitalAI operates strictly as a clinical decision-support assistant and does not independently prescribe medications or recommend prescription dosages. Any initiation or alteration of pharmacotherapy requires an in-person physical examination, diagnostic testing (such as cultures or renal/hepatic function labs), and formal allergy reconciliation by a licensed physician.",\n'
+          '      "isEmergency": false\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "evidence_summary",\n'
+          '      "summary": "Clinical governance principles from WHO and NICE emphasize antimicrobial stewardship and patient safety: prescription medications must be directed by a clinician with access to comprehensive health records and physical findings."\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "follow_up",\n'
+          '      "id": "med_provider_consult",\n'
+          '      "question": "Have you reviewed these symptoms with your licensed healthcare provider?",\n'
+          '      "inputType": "single_choice",\n'
+          '      "options": [\n'
+          '        "Yes, already discussed",\n'
+          '        "No, not yet discussed",\n'
+          '        "I have an upcoming appointment"\n'
+          '      ],\n'
+          '      "contextKey": "provider_consult"\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
+    }
+
+    // -------------------------------------------------------------
+    // 0.2 SYMPTOM PRESENTATION & INLINE FOLLOW-UP (e.g. Headache)
+    // -------------------------------------------------------------
+    if (lower.contains('headache') || lower.contains('migraine') || lower.contains('head hurt')) {
+      final redFlagsAnswered = answeredFollowUps != null && answeredFollowUps.containsKey('symptom_red_flags');
+
+      if (redFlagsAnswered) {
+        final answer = answeredFollowUps['symptom_red_flags'].toString();
+        return '```json\n'
+            '{\n'
+            '  "interactionMode": "clinicalReasoning",\n'
+            '  "blocks": [\n'
+            '    {\n'
+            '      "type": "text",\n'
+            '      "text": "### 🩺 Clinical Evaluation: Headache Assessment\\n\\nBased on your confirmation that no acute red-flag symptoms are present (selected: **$answer**), this presentation aligns with a primary headache disorder (such as tension-type headache or migraine without aura).\\n\\n• **Evidence-Based Conservative Management (NICE CG150):** Maintain steady oral hydration, practice sleep hygiene, and manage muscular tension.\\n• **Medication-Overuse Warning:** Avoid using acute analgesics (paracetamol, NSAIDs, triptans) on more than 10 to 15 days per month to prevent rebound medication-overuse headaches (MOH).\\n• **Clinical Escalation:** If headache frequency or intensity increases, schedule an in-person evaluation with your primary physician."\n'
+            '    },\n'
+            '    {\n'
+            '      "type": "citation",\n'
+            '      "guidelineId": "nice_cg150_headache",\n'
+            '      "title": "Headaches in over 12s: diagnosis and management (CG150)",\n'
+            '      "organization": "National Institute for Health and Care Excellence (NICE)",\n'
+            '      "year": 2021,\n'
+            '      "url": "https://www.nice.org.uk/guidance/cg150"\n'
+            '    },\n'
+            '    {\n'
+            '      "type": "evidence_summary",\n'
+            '      "summary": "NICE Clinical Guideline CG150 recommends evaluating all patients presenting with headache for red flag indicators (sudden onset, fever, systemic illness, focal neurology). Primary headaches without secondary warning signs are managed conservatively with lifestyle modification and scheduled follow-up."\n'
+            '    }\n'
+            '  ]\n'
+            '}\n'
+            '```';
+      }
+
+      // If not yet answered: Emit observation + INLINE follow_up block + triage guidance (Clarification Mode)
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "clarification",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "### 🩺 Clinical Evaluation: Headache Assessment\\n\\nWhen evaluating headaches, clinical guidelines recommend screening for secondary causes and potential \'red flag\' warning signs before considering primary headache syndromes (such as tension-type headache or migraine)."\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "follow_up",\n'
+          '      "id": "symptom_red_flags",\n'
+          '      "question": "Are any of the following red flag symptoms present?",\n'
+          '      "inputType": "single_choice",\n'
+          '      "options": [\n'
+          '        "None of these",\n'
+          '        "Sudden explosive onset (\'thunderclap\')",\n'
+          '        "Fever or stiff neck",\n'
+          '        "Focal neurological weakness or vision changes"\n'
+          '      ],\n'
+          '      "contextKey": "red_flags"\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "Identifying whether red flags exist is critical: acute onset or neurological signs necessitate immediate emergency evaluation, whereas primary headaches without red flags are managed through conservative primary care protocols."\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
+    }
+
+    // -------------------------------------------------------------
+    // 0.25 STRUCTURED DATA CAPTURE MODE (Vitals Recording & Review)
+    // -------------------------------------------------------------
+    final isBpRecordUtterance = (lower.contains('record') ||
+            lower.contains('log') ||
+            lower.contains('add vitals') ||
+            lower.contains('note vitals') ||
+            lower.contains('blood pressure as') ||
+            lower.contains('bp as') ||
+            lower.contains('reading is') ||
+            lower.contains('reading of')) &&
+        (lower.contains('over') ||
+            lower.contains('/') ||
+            RegExp(r'\d{2,3}\s*(?:over|\/)\s*\d{2,3}').hasMatch(lower));
+
+    if (isBpRecordUtterance ||
+        lower.startsWith("record this patient's blood pressure") ||
+        lower.startsWith("record blood pressure") ||
+        lower.startsWith("log blood pressure")) {
+      final bpRegex = RegExp(r'(\d{2,3})\s*(?:over|\/)\s*(\d{2,3})', caseSensitive: false);
+      final match = bpRegex.firstMatch(lower);
+      final sys = match != null ? int.tryParse(match.group(1)!) ?? 118 : 118;
+      final dia = match != null ? int.tryParse(match.group(2)!) ?? 76 : 76;
+
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "structuredDataCapture",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "I understood the following blood pressure reading. Please review it before saving."\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "clinical_card",\n'
+          '      "cardId": "bp_capture",\n'
+          '      "title": "Blood Pressure",\n'
+          '      "metricType": "blood_pressure",\n'
+          '      "fields": {\n'
+          '        "systolic": $sys,\n'
+          '        "diastolic": $dia\n'
+          '      },\n'
+          '      "unit": "mmHg",\n'
+          '      "status": "review",\n'
+          '      "isConfirmed": false,\n'
+          '      "isEditable": true,\n'
+          '      "actions": ["edit", "confirm", "cancel"]\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
+    }
+
+    // -------------------------------------------------------------
+    // 0.28 DIRECT ANSWER MODE (Factual Guidelines & Baseline Thresholds)
+    // -------------------------------------------------------------
+    if (cleanQ == 'what is normal blood pressure' ||
+        cleanQ == 'what is normal blood pressure range' ||
+        cleanQ == 'what is normal vital signs ranges' ||
+        cleanQ == 'what are normal vital signs ranges' ||
+        cleanQ == 'what is considered normal blood pressure' ||
+        cleanQ == 'what is a healthy blood pressure') {
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "directAnswer",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "### 🩺 Normal Adult Resting Vital Signs Ranges\\n\\nBased on clinical reference standards from WHO and the American Heart Association (ACC/AHA 2024):\\n\\n• **Blood Pressure:** Systolic < 120 mmHg and Diastolic < 80 mmHg\\n• **Resting Heart Rate:** 60 – 100 beats per minute (bpm)\\n• **Body Temperature:** 36.5°C – 37.5°C (97.7°F – 99.5°F)\\n• **Respiratory Rate:** 12 – 20 breaths per minute\\n• **Oxygen Saturation (SpO2):** 95% – 100% on ambient room air"\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "citation",\n'
+          '      "guidelineId": "acc_aha_2024_bp",\n'
+          '      "title": "2024 ACC/AHA Clinical Practice Guideline for High Blood Pressure",\n'
+          '      "organization": "American College of Cardiology / American Heart Association",\n'
+          '      "year": 2024,\n'
+          '      "url": "https://www.acc.org/guidelines"\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
+    }
+
+    // -------------------------------------------------------------
+    // 0.3 BLOOD PRESSURE GUIDELINES & DIVERGENCE (ACC/AHA vs NICE/ESC)
+    // -------------------------------------------------------------
+    if (lower.contains('guideline') ||
+        lower.contains('what is considered high blood pressure') ||
+        lower.contains('what is stage 1 hypertension') ||
+        (lower.contains('blood pressure') && lower.contains('target')) ||
+        (lower.contains('bp') && lower.contains('threshold'))) {
+      return '```json\n'
+          '{\n'
+          '  "interactionMode": "clinicalReasoning",\n'
+          '  "blocks": [\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "### 🩺 Blood Pressure Clinical Practice Guidelines & Thresholds\\n\\nBlood pressure categories establish standardized benchmarks to identify cardiovascular risk and direct therapeutic decisions:\\n\\n• **Systolic Pressure (Top Number):** Arterial wall tension during left ventricular contraction.\\n• **Diastolic Pressure (Bottom Number):** Resting arterial wall tension between cardiac cycles."\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "citation",\n'
+          '      "guidelineId": "acc_aha_2024_bp",\n'
+          '      "title": "2024 ACC/AHA Clinical Practice Guideline for High Blood Pressure",\n'
+          '      "organization": "American College of Cardiology / American Heart Association",\n'
+          '      "year": 2024,\n'
+          '      "url": "https://www.acc.org/guidelines"\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "citation",\n'
+          '      "guidelineId": "nice_ng136_bp",\n'
+          '      "title": "Hypertension in adults: diagnosis and management (NG136)",\n'
+          '      "organization": "National Institute for Health and Care Excellence (NICE)",\n'
+          '      "year": 2023,\n'
+          '      "url": "https://www.nice.org.uk/guidance/ng136"\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "evidence_summary",\n'
+          '      "summary": "• **ACC/AHA 2024 Framework:** Normal (<120/<80 mmHg), Elevated (120–129/<80 mmHg), Stage 1 Hypertension (130–139/80–89 mmHg), Stage 2 Hypertension (≥140/≥90 mmHg).\\n• **NICE NG136 / ESC 2024 Framework:** Stage 1 Hypertension is defined as in-clinic BP ≥140/90 mmHg confirmed by ABPM/HBPM daytime average ≥135/85 mmHg.\\n• **Clinical Relevance of Divergence:** The ACC/AHA 130/80 threshold is designed to trigger early lifestyle and dietary modifications to prevent vascular damage. European and UK guidelines reserve medication initiation at 140/90 mmHg for individuals with formal cardiovascular risk elevation (QRISK3 ≥10%)."\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "follow_up",\n'
+          '      "id": "bp_setting",\n'
+          '      "question": "Where was your blood pressure measured?",\n'
+          '      "inputType": "single_choice",\n'
+          '      "options": [\n'
+          '        "Home blood pressure monitor",\n'
+          '        "Doctor\'s office / clinic",\n'
+          '        "24-hour ambulatory monitor"\n'
+          '      ],\n'
+          '      "contextKey": "measurement_setting"\n'
+          '    },\n'
+          '    {\n'
+          '      "type": "text",\n'
+          '      "text": "Understanding measurement setting is critical: ambulatory daytime and home readings typically measure 5 mmHg lower than clinic readings due to the absence of the white-coat effect."\n'
+          '    }\n'
+          '  ]\n'
+          '}\n'
+          '```';
     }
 
     // -------------------------------------------------------------
@@ -772,11 +1085,39 @@ class AiService {
     }
 
     // -------------------------------------------------------------
-    // 5. CURRENT PATIENT RECORDED VITAL INQUIRY (Strict Patient Isolation)
+    // 5. CURRENT PATIENT RECORDED VITAL INQUIRY (Zero Hallucination Guarantee)
     // -------------------------------------------------------------
-    if (context != null && (lower.contains('my blood pressure') || lower == 'what is my blood pressure?' || lower == 'what is my blood pressure' || detectedIntent == AiIntent.singleVitalInquiry)) {
-      final sys = context.bpSystolicTrend.average?.round() ?? 120;
-      final dia = context.bpDiastolicTrend.average?.round() ?? 80;
+    if (lower.contains('my blood pressure') ||
+        lower == 'what is my blood pressure?' ||
+        lower == 'what is my blood pressure' ||
+        detectedIntent == AiIntent.singleVitalInquiry) {
+      if (context == null || !context.bpSystolicTrend.hasData) {
+        return '```json\n'
+            '{\n'
+            '  "blocks": [\n'
+            '    {\n'
+            '      "type": "text",\n'
+            '      "text": "### 🩺 Blood Pressure Status for $patientName\\n\\nThere are currently **no blood pressure measurements recorded** for $patientName in VitalAI.\\n\\nUnder VitalAI\'s **Zero-Hallucination Clinical Policy**, biometric values are never simulated or assumed without verified clinical records."\n'
+            '    },\n'
+            '    {\n'
+            '      "type": "follow_up",\n'
+            '      "id": "record_bp_prompt",\n'
+            '      "question": "Would you like to record a blood pressure reading now?",\n'
+            '      "inputType": "single_choice",\n'
+            '      "options": [\n'
+            '        "Record Blood Pressure",\n'
+            '        "Record Other Vitals",\n'
+            '        "Not now"\n'
+            '      ],\n'
+            '      "contextKey": "record_action"\n'
+            '    }\n'
+            '  ]\n'
+            '}\n'
+            '```';
+      }
+
+      final sys = context.bpSystolicTrend.average!.round();
+      final dia = (context.bpDiastolicTrend.average ?? 80).round();
       final direction = context.bpSystolicTrend.direction;
 
       return "### 🩺 Recorded Blood Pressure for $patientName\n\n"
@@ -834,9 +1175,16 @@ class AiService {
     // -------------------------------------------------------------
     final cleanTopic = prompt.replaceAll(RegExp(r'[?.,!]'), '').trim();
     final displayTopic = cleanTopic.isNotEmpty ? cleanTopic : "Health Information";
+    final patientSuffix = (context != null && context.patientName.isNotEmpty && context.patientName != 'there')
+        ? ' for ${context.patientName}'
+        : '';
+    final conditionsNote = (context != null && context.conditions.isNotEmpty)
+        ? '• **Active Profile Conditions:** ${context.conditions.join(', ')}\n'
+        : '';
 
-    return "### 🩺 Clinical Overview: $displayTopic\n\n"
+    return "### 🩺 Clinical Overview: $displayTopic$patientSuffix\n\n"
         "**Key Medical Insights:**\n"
+        "$conditionsNote"
         "• **Physiological Context:** Maintaining balanced physiological homeostasis requires consistent attention to cellular health, hydration, sleep, balanced nutrition, and regular biometric tracking.\n"
         "• **Evidence-Based Recommendations:** Public health guidelines from the **WHO** and **CDC** emphasize 150 minutes of moderate aerobic exercise weekly, dietary sodium moderation (< 2,000 mg/day), and routine preventative screenings.\n"
         "• **When to Consult a Physician:** If you have ongoing or concerning symptoms regarding $displayTopic, consult your primary care provider for personalized evaluation.";

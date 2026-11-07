@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'models/genui_component_model.dart';
+import '../clinical/models/clinical_response_block.dart';
 
 /// Parses raw text or markdown JSON code blocks from Gemini responses into typed GenUI component models.
 class GenUiParser {
@@ -255,5 +256,232 @@ class GenUiParser {
       );
     }
   }
+
+  /// Parses raw text or structured JSON into an ordered sequence of clinical response blocks
+  /// (e.g. text blocks, inline follow-up cards, citations, warnings, evidence summaries, clinical summaries).
+  static StructuredClinicalResponse parseClinicalBlocks(
+    String rawText, {
+    String? defaultMessageId,
+  }) {
+    final trimmed = rawText.trim();
+    final messageId = defaultMessageId ?? 'resp_${DateTime.now().millisecondsSinceEpoch}';
+
+    // 1. Direct JSON structure check
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic> && decoded.containsKey('blocks')) {
+          return StructuredClinicalResponse.fromJson(decoded);
+        }
+      } catch (_) {}
+    }
+
+    // 2. Interleaved block parsing (preserving exact chronological sequence)
+    final blocks = <ClinicalResponseBlock>[];
+    final citations = <CitationBlock>[];
+
+    // Combine matches for code blocks and XML tags
+    final matches = <_RawBlockMatch>[];
+
+    for (final m in _jsonBlockRegex.allMatches(rawText)) {
+      matches.add(_RawBlockMatch(
+        start: m.start,
+        end: m.end,
+        rawJson: m.group(1)?.trim() ?? '',
+      ));
+    }
+
+    for (final m in _xmlGenUiRegex.allMatches(rawText)) {
+      var jsonStr = m.group(1)?.trim() ?? '';
+      final codeMatch = _jsonBlockRegex.firstMatch(jsonStr);
+      if (codeMatch != null) {
+        jsonStr = codeMatch.group(1)?.trim() ?? jsonStr;
+      }
+      matches.add(_RawBlockMatch(
+        start: m.start,
+        end: m.end,
+        rawJson: jsonStr,
+      ));
+    }
+
+    // Sort by chronological appearance in text
+    matches.sort((a, b) => a.start.compareTo(b.start));
+
+    // Remove overlapping matches
+    final filteredMatches = <_RawBlockMatch>[];
+    int lastEnd = 0;
+    for (final m in matches) {
+      if (m.start >= lastEnd) {
+        filteredMatches.add(m);
+        lastEnd = m.end;
+      }
+    }
+
+    int currentIdx = 0;
+    AdaptiveInteractionMode? extractedMode;
+    for (final match in filteredMatches) {
+      // Any text before this block
+      if (match.start > currentIdx) {
+        final textBefore = rawText.substring(currentIdx, match.start);
+        final cleaned = _cleanStrayFormatting(textBefore);
+        if (cleaned.isNotEmpty) {
+          blocks.add(TextBlock(content: cleaned));
+        }
+      }
+
+      // Parse JSON inside block
+      try {
+        final decoded = jsonDecode(match.rawJson);
+        if (decoded is Map<String, dynamic>) {
+          if (decoded['interactionMode'] != null) {
+            extractedMode = AdaptiveInteractionMode.fromJson(decoded['interactionMode'].toString());
+          }
+          if (decoded['blocks'] is List) {
+            for (final item in (decoded['blocks'] as List)) {
+              if (item is Map<String, dynamic>) {
+                final block = _mapToClinicalBlock(item);
+                if (block != null) {
+                  blocks.add(block);
+                  if (block is CitationBlock) {
+                    citations.add(block);
+                  }
+                }
+              }
+            }
+          } else {
+            final block = _mapToClinicalBlock(decoded);
+            if (block != null) {
+              blocks.add(block);
+              if (block is CitationBlock) {
+                citations.add(block);
+              }
+            }
+          }
+        } else if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map<String, dynamic>) {
+              final block = _mapToClinicalBlock(item);
+              if (block != null) {
+                blocks.add(block);
+                if (block is CitationBlock) {
+                  citations.add(block);
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
+      currentIdx = match.end;
+    }
+
+    // Any remaining text after the last block
+    if (currentIdx < rawText.length) {
+      final textAfter = rawText.substring(currentIdx);
+      final cleaned = _cleanStrayFormatting(textAfter);
+      if (cleaned.isNotEmpty) {
+        blocks.add(TextBlock(content: cleaned));
+      }
+    }
+
+    // If no blocks were extracted, emit the full cleaned text as a single text block
+    if (blocks.isEmpty) {
+      final fallbackClean = cleanText(rawText);
+      blocks.add(TextBlock(content: fallbackClean.isNotEmpty ? fallbackClean : rawText));
+    }
+
+    AdaptiveInteractionMode mode = extractedMode ?? AdaptiveInteractionMode.directAnswer;
+    if (extractedMode == null) {
+      if (blocks.any((b) => b is ClinicalCardBlock)) {
+        mode = AdaptiveInteractionMode.structuredDataCapture;
+      } else if (blocks.any((b) => b is FollowUpBlock)) {
+        mode = AdaptiveInteractionMode.clarification;
+      } else if (blocks.any((b) => b is EvidenceSummaryBlock || b is ClinicalSummaryBlock)) {
+        mode = AdaptiveInteractionMode.clinicalReasoning;
+      }
+    }
+
+    return StructuredClinicalResponse(
+      messageId: messageId,
+      interactionMode: mode,
+      blocks: blocks,
+      citations: citations,
+      status: blocks.any((b) =>
+              (b is FollowUpBlock && !b.isAnswered) ||
+              (b is ClinicalCardBlock && !b.isConfirmed && b.status == 'review'))
+          ? 'awaiting_input'
+          : 'complete',
+    );
+  }
+
+  static String _cleanStrayFormatting(String text) {
+    var c = text.replaceAll(_strayGenUiRegex, '');
+    return c.trim();
+  }
+
+  static ClinicalResponseBlock? _mapToClinicalBlock(Map<String, dynamic> map) {
+    final type = map['type']?.toString().toLowerCase() ?? '';
+
+    switch (type) {
+      case 'text':
+      case 'paragraph':
+      case 'markdown':
+        return TextBlock.fromJson(map);
+
+      case 'follow_up':
+      case 'followup':
+      case 'inline_follow_up':
+      case 'follow_up_question':
+        return FollowUpBlock.fromJson(map);
+
+      case 'citation':
+      case 'source_reference':
+        return CitationBlock.fromJson(map);
+
+      case 'warning':
+      case 'safety_alert':
+      case 'clinical_warning':
+      case 'emergency':
+        return WarningBlock.fromJson(map);
+
+      case 'evidence_summary':
+      case 'evidence_base':
+        return EvidenceSummaryBlock.fromJson(map);
+
+      case 'clinical_summary':
+      case 'assessment_summary':
+        return ClinicalSummaryBlock.fromJson(map);
+
+      case 'clinical_card':
+      case 'data_card':
+      case 'vital_card':
+      case 'measurement_card':
+      case 'blood_pressure_card':
+        return ClinicalCardBlock.fromJson(map);
+
+      case 'action':
+      case 'action_button':
+        return ActionBlock.fromJson(map);
+
+      default:
+        // Check if map contains follow_up question fields
+        if (map.containsKey('question') && (map.containsKey('options') || map.containsKey('inputType'))) {
+          return FollowUpBlock.fromJson(map);
+        }
+        return null;
+    }
+  }
+}
+
+class _RawBlockMatch {
+  final int start;
+  final int end;
+  final String rawJson;
+
+  const _RawBlockMatch({
+    required this.start,
+    required this.end,
+    required this.rawJson,
+  });
 }
 

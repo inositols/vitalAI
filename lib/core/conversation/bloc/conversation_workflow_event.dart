@@ -12,14 +12,16 @@ abstract class ConversationWorkflowEvent extends Equatable {
 class ConversationUtteranceSubmitted extends ConversationWorkflowEvent {
   final String utterance;
   final List<PatientModel> existingPatients;
+  final PatientModel? activePatient;
 
   const ConversationUtteranceSubmitted(
     this.utterance, {
     this.existingPatients = const [],
+    this.activePatient,
   });
 
   @override
-  List<Object?> get props => [utterance, existingPatients];
+  List<Object?> get props => [utterance, existingPatients, activePatient];
 }
 
 /// User tapped an option or submitted an answer via interactive GenUI component.
@@ -27,15 +29,17 @@ class ConversationOptionSelected extends ConversationWorkflowEvent {
   final String field;
   final dynamic value;
   final List<PatientModel> existingPatients;
+  final PatientModel? activePatient;
 
   const ConversationOptionSelected(
     this.field,
     this.value, {
     this.existingPatients = const [],
+    this.activePatient,
   });
 
   @override
-  List<Object?> get props => [field, value, existingPatients];
+  List<Object?> get props => [field, value, existingPatients, activePatient];
 }
 
 /// User explicitly selected a patient from disambiguation or search results.

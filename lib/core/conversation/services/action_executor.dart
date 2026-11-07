@@ -597,10 +597,13 @@ class ActionExecutor {
       );
     }
 
-    // 2. Try AiService if configured AND consented
-    if (aiService != null && aiService!.isConfigured && aiService!.hasConsent) {
+    // 2. Try AiService (handles Gemini API and zero-hallucination evidence fallback)
+    if (aiService != null) {
       try {
-        final aiAnswer = await aiService!.askAssistant(utterance);
+        final aiAnswer = await aiService!.askAssistant(
+          utterance,
+          answeredFollowUps: state.parameters,
+        );
         if (aiAnswer.trim().isNotEmpty &&
             !aiAnswer.toLowerCase().contains('consent required')) {
           return ActionExecutionResult.success(

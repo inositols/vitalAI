@@ -4,6 +4,7 @@ import 'package:get_it/get_it.dart';
 import 'package:vitalai/features/auth/data/repositories/auth_repository_impl.dart';
 import 'package:vitalai/features/settings/presentation/bloc/settings_state.dart';
 import '../config/app_env.dart';
+import '../clinical/services/clinical_evidence_service.dart';
 import '../database/db_service.dart';
 import '../notifications/notification_service.dart';
 import '../services/ai_service.dart';
@@ -97,10 +98,11 @@ Future<void> setupLocator() async {
   );
   locator.registerSingleton<SettingsBloc>(settingsBloc);
 
-  // 5. AI Gemini Client
+  // 5. AI Gemini Client & Clinical Evidence Knowledge Core
+  locator.registerLazySingleton<ClinicalEvidenceService>(() => ClinicalEvidenceService());
   const String geminiApiKey = String.fromEnvironment('GEMINI_API_KEY', defaultValue: AppEnv.defaultGeminiApiKey);
   final initialKey = apiKey.isNotEmpty ? apiKey : geminiApiKey;
-  final aiService = AiService(initialKey);
+  final aiService = AiService(initialKey, clinicalEvidenceService: locator<ClinicalEvidenceService>());
   locator.registerSingleton<AiService>(aiService);
   locator.registerLazySingleton<AiAudioService>(() => AiAudioService());
 

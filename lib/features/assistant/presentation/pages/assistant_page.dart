@@ -31,8 +31,10 @@ import '../../../../core/conversation/models/conversation_workflow_state.dart';
 import '../../../../core/conversation/models/workflow_status.dart';
 import '../../../../core/conversation/widgets/adaptive_genui_follow_up_card.dart';
 import '../../../vitals/data/models/vital_record.dart';
+import '../../../vitals/domain/repositories/vitals_repository.dart';
 import '../../../../core/genui/models/genui_action.dart';
 import '../../../../core/genui/models/genui_component.dart';
+import '../../../../core/genui/genui_renderer.dart';
 import '../../../../core/genui/components/suggestion_card.dart';
 import '../../../../core/genui/services/suggestion_service.dart';
 import '../../../settings/presentation/bloc/settings_bloc.dart';
@@ -132,6 +134,18 @@ class _AssistantPageState extends State<AssistantPage>
       _handleWorkflowStateChange,
     );
     _initSpeech();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final initialPatient = _getActivePatient();
+      if (initialPatient != null) {
+        _workflowBloc.add(
+          ConversationPatientSelected(
+            initialPatient,
+            existingPatients: _getExistingPatients(),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _initSpeech() async {
@@ -288,7 +302,7 @@ class _AssistantPageState extends State<AssistantPage>
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: patients.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      separatorBuilder: (_, _) => const Divider(height: 1),
                       itemBuilder: (ctx, index) {
                         final p = patients[index];
                         final isSelected = activePatient?.id == p.id;
@@ -314,7 +328,7 @@ class _AssistantPageState extends State<AssistantPage>
                             ),
                           ),
                           subtitle: Text(
-                            'Age: ${p.age} • ${p.gender ?? "Unknown"} • ID: #${p.id}',
+                            'Age: ${p.age} • ${p.gender} • ID: #${p.id}',
                             style: TextStyle(
                               fontSize: 12,
                               color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
@@ -325,6 +339,7 @@ class _AssistantPageState extends State<AssistantPage>
                               : null,
                           onTap: () {
                             context.read<PatientBloc>().add(PatientSelected(p));
+                            _workflowBloc.add(ConversationPatientSelected(p, existingPatients: patients));
                             Navigator.pop(sheetContext);
                             setState(() {});
                           },
@@ -483,12 +498,99 @@ class _AssistantPageState extends State<AssistantPage>
     _scrollToBottom();
 
     final existingPatients = _getExistingPatients();
+    final activePatient = _getActivePatient();
     _workflowBloc.add(
       ConversationUtteranceSubmitted(
         trimmed,
         existingPatients: existingPatients,
+        activePatient: activePatient,
       ),
     );
+  }
+
+  void _handleFollowUpAnswered(String questionId, dynamic answer) {
+    setState(() {
+      _messages.add({
+        'sender': 'user',
+        'text': '$answer',
+      });
+      _uiState = AssistantUiState.processing;
+    });
+    _scrollToBottom();
+
+    final patients = _getExistingPatients();
+    final activePatient = _getActivePatient();
+    _workflowBloc.add(
+      ConversationOptionSelected(
+        questionId,
+        answer,
+        existingPatients: patients,
+        activePatient: activePatient,
+      ),
+    );
+  }
+
+  void _handleClinicalCardConfirmed(String cardId, Map<String, dynamic> fields) async {
+    final patient = _getActivePatient();
+    final sys = fields['systolic'] as num?;
+    final dia = fields['diastolic'] as num?;
+
+    if (sys == null || dia == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Cannot save reading: systolic or diastolic missing.')),
+        );
+      }
+      return;
+    }
+
+    if (patient == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select an active patient before saving vitals.')),
+        );
+      }
+      return;
+    }
+
+    try {
+      final record = VitalRecord()
+        ..patientId = patient.id
+        ..systolic = sys.toDouble()
+        ..diastolic = dia.toDouble()
+        ..pulseRate = (fields['pulseRate'] as num?)?.toDouble()
+        ..bodyTemperature = (fields['bodyTemperature'] as num?)?.toDouble()
+        ..dateTime = DateTime.now()
+        ..updatedAt = DateTime.now();
+
+      await locator<VitalsRepository>().saveVitalRecord(record);
+
+      setState(() {
+        _messages.add({
+          'sender': 'ai',
+          'text': '✅ Confirmed and recorded blood pressure of ${sys.toInt()}/${dia.toInt()} mmHg for ${patient.name}.',
+          'timestamp': DateTime.now(),
+        });
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save vitals: $e')),
+        );
+      }
+    }
+  }
+
+  void _handleClinicalCardCancelled(String cardId) {
+    setState(() {
+      _messages.add({
+        'sender': 'ai',
+        'text': 'Measurement review cancelled. No records were written to the database.',
+        'timestamp': DateTime.now(),
+      });
+    });
+    _scrollToBottom();
   }
 
   void _handleWorkflowStateChange(ConversationWorkflowState state) {
@@ -1287,13 +1389,16 @@ class _AssistantPageState extends State<AssistantPage>
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              msg['text'] as String,
-                              style: AppTypography.bodyMedium(
+                            child: GenUiRenderer(
+                              content: msg['text'] as String,
+                              textStyle: AppTypography.bodyMedium(
                                 color: isDark
                                     ? Colors.white
                                     : AppColors.secondary,
                               ),
+                              onFollowUpAnswered: _handleFollowUpAnswered,
+                              onClinicalCardConfirmed: _handleClinicalCardConfirmed,
+                              onClinicalCardCancelled: _handleClinicalCardCancelled,
                             ),
                           ),
                         ],

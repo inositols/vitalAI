@@ -30,7 +30,10 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
     on<AiAssistantClearAll>(_onClearAll);
     on<AiAssistantTriggerQuickAction>(_onTriggerQuickAction);
     on<AiAssistantSyncPending>(_onSyncPending);
+    on<AiAssistantAnswerFollowUp>(_onAnswerFollowUp);
   }
+
+  final Map<String, dynamic> _answeredFollowUps = {};
 
   Future<void> _onInit(AiAssistantInit event, Emitter<AiAssistantState> emit) async {
     _currentPatientId = event.patientId;
@@ -121,6 +124,7 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
       event.content,
       healthContext: freshContext,
       history: updatedMessages,
+      answeredFollowUps: _answeredFollowUps.isNotEmpty ? _answeredFollowUps : null,
     );
     final aiMessage = ChatMessage(
       id: _uuid.v4(),
@@ -143,6 +147,14 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
       smartSuggestions: suggestions,
       isGenerating: false,
     ));
+  }
+
+  Future<void> _onAnswerFollowUp(
+    AiAssistantAnswerFollowUp event,
+    Emitter<AiAssistantState> emit,
+  ) async {
+    _answeredFollowUps[event.questionId] = event.answer;
+    add(AiAssistantSendMessage(event.answer.toString()));
   }
 
   Future<void> _onRetryMessage(AiAssistantRetryMessage event, Emitter<AiAssistantState> emit) async {

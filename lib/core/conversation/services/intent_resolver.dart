@@ -471,8 +471,6 @@ class IntentResolver {
   }
 
   void _extractPatientCreationSlots(String query, Map<String, dynamic> params) {
-    final lower = query.toLowerCase();
-
     // 1. Name extraction
     // Look for explicit markers like "called <Name>", "named <Name>", "patient <Name>", or "add/create <Name>"
     final nameLookahead = r'(?=\.|\,|\s+(?:she|he|who|aged|age|is|with|phone|email|dob|born|\d)|$)';

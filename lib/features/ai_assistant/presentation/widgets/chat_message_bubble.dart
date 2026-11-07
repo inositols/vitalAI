@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/extensions/build_context_ext.dart';
 import '../../../../core/genui/genui_renderer.dart';
 import '../../../../core/services/ai_audio_service.dart';
 import '../../../../core/theme/design_tokens.dart';
 import '../../data/models/chat_message.dart';
+import '../bloc/ai_assistant_bloc.dart';
+import '../bloc/ai_assistant_event.dart';
 import 'ai_audio_playback_bar.dart';
 import 'chat_message_action_bar.dart';
 
@@ -118,22 +121,30 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
               child: Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(5),
+                    width: 22,
+                    height: 22,
                     decoration: BoxDecoration(
-                      gradient: AppColors.aiGradient,
                       shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.tertiary.withValues(alpha: 0.3),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                      border: Border.all(
+                        color: isDark ? AppColors.darkBorder : AppColors.subtleTealBorder,
+                        width: 1.0,
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 13,
-                      color: Colors.white,
+                    child: ClipOval(
+                      child: Image.asset(
+                        'assets/images/vitalai_logo.png',
+                        width: 22,
+                        height: 22,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) => Container(
+                          color: AppColors.primary,
+                          child: const Icon(
+                            Icons.smart_toy_rounded,
+                            color: Colors.white,
+                            size: 12,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -188,6 +199,16 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                         height: 1.5,
                         fontSize: 14.5,
                       ),
+                      onFollowUpAnswered: (questionId, answer) {
+                        try {
+                          context.read<AiAssistantBloc>().add(
+                            AiAssistantAnswerFollowUp(
+                              questionId: questionId,
+                              answer: answer,
+                            ),
+                          );
+                        } catch (_) {}
+                      },
                     )
                   else
                     SelectableText(
