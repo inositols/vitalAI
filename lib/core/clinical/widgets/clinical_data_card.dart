@@ -602,3 +602,4 @@ class _ClinicalDataCardState extends State<ClinicalDataCard> {
     }
   }
 }
+

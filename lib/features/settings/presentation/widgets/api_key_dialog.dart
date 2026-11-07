@@ -17,6 +17,7 @@ class ApiKeyDialog extends StatefulWidget {
 
 class _ApiKeyDialogState extends State<ApiKeyDialog> {
   late TextEditingController _apiKeyController;
+  bool _obscureKey = true;
 
   @override
   void initState() {
@@ -58,10 +59,22 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
           const SizedBox(height: 16),
           TextField(
             controller: _apiKeyController,
-            decoration: const InputDecoration(
+            obscureText: _obscureKey,
+            decoration: InputDecoration(
               hintText: 'AIzaSy...',
               labelText: 'API Key',
-              prefixIcon: Icon(Icons.key_rounded),
+              prefixIcon: const Icon(Icons.key_rounded),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureKey ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                  size: 20,
+                ),
+                onPressed: () {
+                  setState(() {
+                    _obscureKey = !_obscureKey;
+                  });
+                },
+              ),
             ),
           ),
         ],
