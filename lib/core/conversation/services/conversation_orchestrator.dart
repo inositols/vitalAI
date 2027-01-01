@@ -144,6 +144,12 @@ class ConversationOrchestrator {
       clearErrorMessage: true,
     );
 
+    if (field == 'patientId' &&
+        !currentState.status.isInteractive &&
+        currentState.intent != ConversationIntent.switchPatient) {
+      return state;
+    }
+
     return _advanceWorkflow(state, existingPatients);
   }
 
@@ -168,6 +174,8 @@ class ConversationOrchestrator {
         status: WorkflowStatus.completed,
         isExecuting: false,
         executionResult: result.data,
+        executionSummary: result.summaryText,
+        executionMetadata: result.metadata,
         clearCurrentQuestion: true,
       );
     } else {

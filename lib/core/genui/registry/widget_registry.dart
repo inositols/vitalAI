@@ -44,7 +44,19 @@ class WidgetRegistry {
   }
 
   /// Resolve and build widget for a component model using Dart 3 exhaustive pattern matching.
-  Widget buildWidget(BuildContext context, GenUiComponentModel model) {
+  Widget buildWidget(
+    BuildContext context,
+    GenUiComponentModel model, {
+    Function(String action, Map<String, dynamic>? parameters)? onActionTriggered,
+  }) {
+    if (onActionTriggered != null &&
+        (model is GenUiFollowUpSuggestionsModel || model is GenUiFollowUpActionModel)) {
+      return GenUiFollowUpSuggestionsWidget(
+        model: model,
+        onActionTriggered: onActionTriggered,
+      );
+    }
+
     // 1. Dynamic registry override if registered explicitly
     final customBuilder = _registry[model.type.toLowerCase().trim()];
     if (customBuilder != null) {

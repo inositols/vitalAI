@@ -80,8 +80,16 @@ class FollowUpQuestionResolver {
       );
     }
 
-    // Systolic required
-    if (!state.parameters.containsKey('systolic') || state.parameters['systolic'] == null) {
+    final hasSys = state.parameters['systolic'] != null;
+    final hasDia = state.parameters['diastolic'] != null;
+    final hasOtherVital = state.parameters['pulseRate'] != null ||
+        state.parameters['bodyTemperature'] != null ||
+        state.parameters['oxygenSaturation'] != null ||
+        state.parameters['glucoseValue'] != null ||
+        state.parameters['weight'] != null;
+
+    // Require BP only if no other vital was supplied OR if one half of BP is missing
+    if ((!hasSys && !hasOtherVital) || (hasDia && !hasSys)) {
       return const FollowUpQuestion(
         id: 'bp_systolic',
         targetField: 'systolic',
@@ -95,8 +103,7 @@ class FollowUpQuestionResolver {
       );
     }
 
-    // Diastolic required
-    if (!state.parameters.containsKey('diastolic') || state.parameters['diastolic'] == null) {
+    if (hasSys && !hasDia) {
       return const FollowUpQuestion(
         id: 'bp_diastolic',
         targetField: 'diastolic',
@@ -113,22 +120,40 @@ class FollowUpQuestionResolver {
     // If all required fields are present and valid, show explicit confirmation card!
     if (state.hasAllRequiredParameters && !state.isConfirmed) {
       final patientName = state.activePatient?.name ?? state.parameters['patientName'] ?? 'Patient';
-      final sys = (state.parameters['systolic'] as num).toInt();
-      final dia = (state.parameters['diastolic'] as num).toInt();
+      final sys = (state.parameters['systolic'] as num?)?.toInt();
+      final dia = (state.parameters['diastolic'] as num?)?.toInt();
+      final summaryParts = <String>[
+        if (sys != null && dia != null) '$sys/$dia mmHg',
+        if (state.parameters['pulseRate'] != null) 'HR ${(state.parameters['pulseRate'] as num).toInt()} bpm',
+        if (state.parameters['bodyTemperature'] != null)
+          'Temp ${state.parameters['bodyTemperature']}°${state.parameters['tempUnit'] ?? 'C'}',
+        if (state.parameters['oxygenSaturation'] != null)
+          'SpO₂ ${(state.parameters['oxygenSaturation'] as num).toInt()}%',
+        if (state.parameters['glucoseValue'] != null)
+          'Glucose ${state.parameters['glucoseValue']} ${state.parameters['glucoseUnit'] ?? 'mg/dL'}',
+        if (state.parameters['weight'] != null) 'Weight ${state.parameters['weight']} kg',
+      ];
+
+      final confirmMeta = <String, dynamic>{
+        'pulseRate': state.parameters['pulseRate'],
+        'bodyTemperature': state.parameters['bodyTemperature'],
+        'tempUnit': state.parameters['tempUnit'],
+        'oxygenSaturation': state.parameters['oxygenSaturation'],
+        'glucoseValue': state.parameters['glucoseValue'],
+        'glucoseMealContext': state.parameters['glucoseMealContext'],
+        'weight': state.parameters['weight'],
+        'patientName': patientName,
+        'date': state.parameters['date'] ?? DateTime.now(),
+      };
+      if (sys != null) confirmMeta['systolic'] = sys;
+      if (dia != null) confirmMeta['diastolic'] = dia;
 
       return FollowUpQuestion(
         id: 'vitals_confirmation',
         targetField: 'confirmed',
-        promptText: 'Ready to record $sys/$dia mmHg for $patientName. Please confirm:',
+        promptText: 'Ready to record ${summaryParts.join(', ')} for $patientName. Please confirm:',
         questionType: GenUiQuestionType.confirmationCard,
-        metadata: {
-          'systolic': sys,
-          'diastolic': dia,
-          'pulseRate': state.parameters['pulseRate'],
-          'bodyTemperature': state.parameters['bodyTemperature'],
-          'patientName': patientName,
-          'date': state.parameters['date'] ?? DateTime.now(),
-        },
+        metadata: confirmMeta,
       );
     }
 
@@ -210,7 +235,13 @@ class FollowUpQuestionResolver {
     final hasAgeOrDob = state.parameters.containsKey('dateOfBirth') || state.parameters.containsKey('age');
     final hasClinicalInfo = state.parameters.containsKey('complaint') ||
         state.parameters.containsKey('systolic') ||
-        state.parameters.containsKey('bodyTemperature');
+        state.parameters.containsKey('bodyTemperature') ||
+        state.parameters.containsKey('oxygenSaturation') ||
+        state.parameters.containsKey('glucoseValue') ||
+        state.parameters.containsKey('weight') ||
+        state.parameters.containsKey('medicalConditions') ||
+        state.parameters.containsKey('medications') ||
+        state.parameters.containsKey('allergies');
 
     // If name and age/dob are already supplied AND clinical details (vitals/complaint) were supplied:
     // The request is complete! Move directly to confirmation review!
@@ -600,6 +631,9 @@ class FollowUpQuestionResolver {
         promptText: 'Select field to update:',
         questionType: GenUiQuestionType.singleChoice,
         options: [
+          FollowUpOption(label: 'Medications / Drugs', value: 'medications', icon: Icons.medication_rounded),
+          FollowUpOption(label: 'Medical Conditions', value: 'medicalConditions', icon: Icons.medical_information_rounded),
+          FollowUpOption(label: 'Allergies', value: 'allergies', icon: Icons.warning_amber_rounded),
           FollowUpOption(label: 'Phone Number', value: 'phone', icon: Icons.phone_rounded),
           FollowUpOption(label: 'Email Address', value: 'email', icon: Icons.email_rounded),
           FollowUpOption(label: 'Emergency Contact', value: 'emergencyContact', icon: Icons.contact_phone_rounded),

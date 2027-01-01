@@ -15,6 +15,8 @@ class ClinicalEvidence extends Equatable {
   final bool isOutdated;
   final String? conflictingGuidelineNote;
   final double relevanceScore;
+  final String sourceOrigin; // 'verified_local_kb', 'openfda', 'europe_pmc', 'pubmed'
+  final String evidenceLevel; // 'guideline', 'official_drug_label', 'systematic_review', 'clinical_reference'
 
   const ClinicalEvidence({
     required this.id,
@@ -29,6 +31,8 @@ class ClinicalEvidence extends Equatable {
     this.isOutdated = false,
     this.conflictingGuidelineNote,
     this.relevanceScore = 1.0,
+    this.sourceOrigin = 'verified_local_kb',
+    this.evidenceLevel = 'guideline',
   });
 
   /// Year of the most recent clinical update or publication.
@@ -62,6 +66,8 @@ class ClinicalEvidence extends Equatable {
       'isOutdated': isOutdated,
       'conflictingGuidelineNote': conflictingGuidelineNote,
       'relevanceScore': relevanceScore,
+      'sourceOrigin': sourceOrigin,
+      'evidenceLevel': evidenceLevel,
     };
   }
 
@@ -84,6 +90,8 @@ class ClinicalEvidence extends Equatable {
       isOutdated: (json['isOutdated'] as bool?) ?? false,
       conflictingGuidelineNote: json['conflictingGuidelineNote'] as String?,
       relevanceScore: (json['relevanceScore'] as num?)?.toDouble() ?? 1.0,
+      sourceOrigin: (json['sourceOrigin'] as String?) ?? 'verified_local_kb',
+      evidenceLevel: (json['evidenceLevel'] as String?) ?? 'guideline',
     );
   }
 
@@ -100,6 +108,8 @@ class ClinicalEvidence extends Equatable {
     bool? isOutdated,
     String? conflictingGuidelineNote,
     double? relevanceScore,
+    String? sourceOrigin,
+    String? evidenceLevel,
   }) {
     return ClinicalEvidence(
       id: id ?? this.id,
@@ -115,6 +125,8 @@ class ClinicalEvidence extends Equatable {
       conflictingGuidelineNote:
           conflictingGuidelineNote ?? this.conflictingGuidelineNote,
       relevanceScore: relevanceScore ?? this.relevanceScore,
+      sourceOrigin: sourceOrigin ?? this.sourceOrigin,
+      evidenceLevel: evidenceLevel ?? this.evidenceLevel,
     );
   }
 
@@ -132,5 +144,7 @@ class ClinicalEvidence extends Equatable {
         isOutdated,
         conflictingGuidelineNote,
         relevanceScore,
+        sourceOrigin,
+        evidenceLevel,
       ];
 }

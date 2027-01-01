@@ -4,7 +4,11 @@ import 'package:get_it/get_it.dart';
 import 'package:vitalai/features/auth/data/repositories/auth_repository_impl.dart';
 import 'package:vitalai/features/settings/presentation/bloc/settings_state.dart';
 import '../config/app_env.dart';
+import '../clinical/services/claim_validation_service.dart';
 import '../clinical/services/clinical_evidence_service.dart';
+import '../clinical/services/clinical_scope_classifier.dart';
+import '../clinical/services/live_evidence_retriever.dart';
+import '../services/conversation_memory_service.dart';
 import '../database/db_service.dart';
 import '../notifications/notification_service.dart';
 import '../services/ai_service.dart';
@@ -75,6 +79,11 @@ Future<void> setupLocator() async {
   final lang = await secureStorage.read(key: 'language_code') ?? 'en';
   final consentStr = await secureStorage.read(key: 'ai_consent');
   final apiKey = await secureStorage.read(key: 'api_key') ?? '';
+  const String riverApiKeyEnv = String.fromEnvironment('RIVER_API_KEY', defaultValue: AppEnv.defaultRiverApiKey);
+  const String geminiApiKey = String.fromEnvironment('GEMINI_API_KEY', defaultValue: AppEnv.defaultGeminiApiKey);
+  final effectiveSettingsKey = apiKey.isNotEmpty
+      ? apiKey
+      : (riverApiKeyEnv.isNotEmpty ? riverApiKeyEnv : geminiApiKey);
 
   ThemeMode themeMode = ThemeMode.light;
   if (themeStr == 'dark') themeMode = ThemeMode.dark;
@@ -89,7 +98,7 @@ Future<void> setupLocator() async {
     weightUnit: weightUnit,
     languageCode: lang,
     aiConsent: consentStr == 'true',
-    apiKey: apiKey,
+    apiKey: effectiveSettingsKey,
   );
 
   final settingsBloc = SettingsBloc(
@@ -98,11 +107,37 @@ Future<void> setupLocator() async {
   );
   locator.registerSingleton<SettingsBloc>(settingsBloc);
 
-  // 5. AI Gemini Client & Clinical Evidence Knowledge Core
-  locator.registerLazySingleton<ClinicalEvidenceService>(() => ClinicalEvidenceService());
-  const String geminiApiKey = String.fromEnvironment('GEMINI_API_KEY', defaultValue: AppEnv.defaultGeminiApiKey);
-  final initialKey = apiKey.isNotEmpty ? apiKey : geminiApiKey;
-  final aiService = AiService(initialKey, clinicalEvidenceService: locator<ClinicalEvidenceService>());
+  // 5. AI Services, Clinical Evidence RAG Core & Validation Pipeline
+  locator.registerLazySingleton<LiveEvidenceRetriever>(() => LiveEvidenceRetriever());
+  locator.registerLazySingleton<ClinicalEvidenceService>(
+    () => ClinicalEvidenceService(liveRetriever: locator<LiveEvidenceRetriever>()),
+  );
+  locator.registerLazySingleton<ClinicalScopeClassifier>(() => const ClinicalScopeClassifier());
+  locator.registerLazySingleton<ConversationMemoryService>(() => const ConversationMemoryService());
+  locator.registerLazySingleton<ClaimValidationService>(() => const ClaimValidationService());
+
+  final initialRiverKey = riverApiKeyEnv.isNotEmpty
+      ? riverApiKeyEnv
+      : (AiService.isRiverAiKey(apiKey) ? apiKey.trim() : null);
+
+  final riverAiService = RiverAiService(
+    secureStorage: secureStorage,
+    initialApiKey: initialRiverKey,
+  );
+  await riverAiService.init();
+  locator.registerSingleton<RiverAiService>(riverAiService);
+
+  final initialGeminiKey = (apiKey.isNotEmpty && !AiService.isRiverAiKey(apiKey))
+      ? apiKey
+      : geminiApiKey;
+  final aiService = AiService(
+    initialGeminiKey,
+    clinicalEvidenceService: locator<ClinicalEvidenceService>(),
+    clinicalScopeClassifier: locator<ClinicalScopeClassifier>(),
+    conversationMemoryService: locator<ConversationMemoryService>(),
+    claimValidationService: locator<ClaimValidationService>(),
+    riverAiProxy: riverAiService,
+  );
   locator.registerSingleton<AiService>(aiService);
   locator.registerLazySingleton<AiAudioService>(() => AiAudioService());
 
@@ -161,9 +196,6 @@ Future<void> setupLocator() async {
   );
 
   // 11. AI Model Evaluation Core (River AI & Gemini)
-  final riverAiService = RiverAiService(secureStorage: secureStorage);
-  await riverAiService.init();
-  locator.registerSingleton<RiverAiService>(riverAiService);
   locator.registerLazySingleton<GeminiModelProvider>(
     () => GeminiModelProvider(locator<AiService>()),
   );
@@ -193,6 +225,7 @@ Future<void> setupLocator() async {
       reminderRepository: locator<ReminderRepository>(),
       activityRepository: locator<ActivityRepository>(),
       aiService: locator.isRegistered<AiService>() ? locator<AiService>() : null,
+      healthContextService: locator<HealthContextService>(),
     ),
   );
   locator.registerLazySingleton<ConversationOrchestrator>(

@@ -7,7 +7,7 @@ abstract class AiModelProvider {
   /// User-facing provider name (e.g. 'River AI', 'Google Gemini')
   String get providerName;
 
-  /// Underlying model identifier (e.g. 'zai-org/GLM-5.3-Flash', 'gemini-3.8-flash')
+  /// Underlying model identifier (e.g. 'zai-org/GLM-5.3-Flash', 'gemini-2.5-flash')
   String get modelName;
 
   /// Whether the provider has credentials/connection available

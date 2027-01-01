@@ -10,6 +10,9 @@ class VoiceListeningView extends StatefulWidget {
   final VoidCallback onStop;
   final VoidCallback onCancel;
   final Function(String newText)? onTranscriptChanged;
+  final String? errorMessage;
+  final VoidCallback? onReviewInInput;
+  final VoidCallback? onRetryListening;
 
   const VoiceListeningView({
     super.key,
@@ -18,6 +21,9 @@ class VoiceListeningView extends StatefulWidget {
     required this.onStop,
     required this.onCancel,
     this.onTranscriptChanged,
+    this.errorMessage,
+    this.onReviewInInput,
+    this.onRetryListening,
   });
 
   @override
@@ -212,18 +218,31 @@ class _VoiceListeningViewState extends State<VoiceListeningView>
 
               // 2. Status Text
               Text(
-                'Listening...',
+                widget.errorMessage != null
+                    ? 'Microphone Notice'
+                    : (widget.isListening ? 'Listening...' : 'Voice Ready'),
                 style: AppTypography.displaySmall(
                   color: isDark ? Colors.white : AppColors.secondary,
                 ),
               ),
               const SizedBox(height: 6),
               Text(
-                'Speak clearly and naturally',
+                widget.errorMessage ?? 'Speak clearly and naturally — review & edit below if needed',
+                textAlign: TextAlign.center,
                 style: AppTypography.bodyMedium(
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  color: widget.errorMessage != null
+                      ? AppColors.error
+                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                 ),
               ),
+              if (widget.errorMessage != null && widget.onRetryListening != null) ...[
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: widget.onRetryListening,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Retry Microphone'),
+                ),
+              ],
 
               const SizedBox(height: 24),
 
@@ -337,38 +356,64 @@ class _VoiceListeningViewState extends State<VoiceListeningView>
 
               const SizedBox(height: 24),
 
-              // 5. Red "Stop" Button
-              SizedBox(
-                width: 130,
-                height: 48,
-                child: OutlinedButton.icon(
-                  icon: const Icon(
-                    Icons.stop_rounded,
-                    color: AppColors.error,
-                    size: 22,
-                  ),
-                  label: const Text(
-                    'Stop',
-                    style: TextStyle(
-                      color: AppColors.error,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+              // 5. Stop & Review/Send Actions
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 130,
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(
+                        Icons.stop_rounded,
+                        color: AppColors.error,
+                        size: 22,
+                      ),
+                      label: const Text(
+                        'Stop',
+                        style: TextStyle(
+                          color: AppColors.error,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFFFECACA), width: 1.5),
+                        backgroundColor: const Color(0xFFFFF1F2),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                      onPressed: () {
+                        if (_isEditingTranscript) {
+                          widget.onTranscriptChanged?.call(_transcriptController.text);
+                        }
+                        widget.onStop();
+                      },
                     ),
                   ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Color(0xFFFECACA), width: 1.5),
-                    backgroundColor: const Color(0xFFFFF1F2),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
+                  if (widget.onReviewInInput != null)
+                    SizedBox(
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.edit_note_rounded, size: 20),
+                        label: const Text('Edit Before Sending'),
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        onPressed: () {
+                          if (_isEditingTranscript) {
+                            widget.onTranscriptChanged?.call(_transcriptController.text);
+                          }
+                          widget.onReviewInInput!();
+                        },
+                      ),
                     ),
-                  ),
-                  onPressed: () {
-                    if (_isEditingTranscript) {
-                      widget.onTranscriptChanged?.call(_transcriptController.text);
-                    }
-                    widget.onStop();
-                  },
-                ),
+                ],
               ),
 
               const SizedBox(height: 12),

@@ -93,7 +93,11 @@ class GenUiRenderer extends StatelessWidget {
                   },
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 8.0),
-                    child: GenUiWidgetBuilder.build(context, model),
+                    child: GenUiWidgetBuilder.build(
+                      context,
+                      model,
+                      onActionTriggered: onActionTriggered,
+                    ),
                   ),
                 ),
               );

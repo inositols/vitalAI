@@ -84,6 +84,37 @@ class WorkflowValidator {
         }
       }
     }
+
+    // Oxygen Saturation SpO2 (optional)
+    if (params.containsKey('oxygenSaturation') && params['oxygenSaturation'] != null) {
+      final spo2 = (params['oxygenSaturation'] as num).toDouble();
+      if (spo2 < 50 || spo2 > 100) {
+        errors['oxygenSaturation'] = 'Oxygen saturation (SpO₂) must be between 50% and 100%.';
+      }
+    }
+
+    // Blood Glucose (optional)
+    if (params.containsKey('glucoseValue') && params['glucoseValue'] != null) {
+      final glucose = (params['glucoseValue'] as num).toDouble();
+      final unit = params['glucoseUnit']?.toString().toLowerCase() ?? 'mg/dl';
+      if (unit.contains('mmol')) {
+        if (glucose < 1.1 || glucose > 45.0) {
+          errors['glucoseValue'] = 'Blood glucose must be between 1.1 and 45.0 mmol/L.';
+        }
+      } else {
+        if (glucose < 20 || glucose > 800) {
+          errors['glucoseValue'] = 'Blood glucose must be between 20 and 800 mg/dL.';
+        }
+      }
+    }
+
+    // Weight (optional)
+    if (params.containsKey('weight') && params['weight'] != null) {
+      final weight = (params['weight'] as num).toDouble();
+      if (weight < 1 || weight > 400) {
+        errors['weight'] = 'Weight must be between 1 and 400 kg.';
+      }
+    }
   }
 
   void _validatePatientCreation(Map<String, dynamic> params, Map<String, String> errors) {

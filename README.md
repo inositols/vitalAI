@@ -151,8 +151,31 @@ lib/
    flutter pub get
    ```
 
-3. **Configure Environment Variables / API Keys**
-   Ensure your Firebase configuration (`lib/firebase_options.dart`) and Gemini API keys are configured. You can set your Gemini API key in the app Settings panel or via environment configuration.
+3. **Configure Environment Variables & Clinical Integrations**
+
+   **Flutter Application (`lib/core/config/app_env.dart`):**
+   - Never hardcode secrets in source files (`AppEnv.defaultGeminiApiKey` intentionally stays empty).
+   - Provide your Gemini API key either at runtime inside the **Settings** screen (stored in `flutter_secure_storage`) or at build/run time via Dart defines:
+     ```bash
+     flutter run --dart-define=RIVER_API_KEY=your_river_api_key
+     # or with Gemini:
+     flutter run --dart-define=GEMINI_API_KEY=your_gemini_api_key
+     ```
+     You can also enter either a River AI (`rv_...`) or Google Gemini (`AIza...`) key directly in-app under **Settings → AI Provider API Key** (auto-detected and stored in encrypted `FlutterSecureStorage`).
+
+   **Clinical Evidence RAG Pipeline (`LiveEvidenceRetriever`):**
+   - Combines curated authoritative clinical references (WHO, NICE, ACC/AHA, CDC, ADA, KDIGO, ACOG, NIH, FDA) with live retrieval from **OpenFDA Drug Labeling API** (`api.fda.gov/drug/label.json`) and **Europe PMC Peer-Reviewed Literature API** (`ebi.ac.uk/europepmc/webservices/rest/search`) when clinical/drug queries require external lookup, with claim-level validation (`ClaimValidationService`) flagging unverified, conflicting, or outdated statements transparently.
+
+   **Optional Local River AI Proxy Server (`river-eval/`):**
+   - Configure `river-eval/.env` (see `river-eval/.env.example`) with:
+     - `RIVER_API_KEY` — River AI API key
+     - `RIVER_BASE_URL` — OpenAI-compatible River AI endpoint (default: `https://api.river.ai/v1`)
+     - `RIVER_DEFAULT_MODEL` — Model identifier (default: `zai-org/GLM-5.3-Flash`)
+     - `PORT` — Express server port (default: `3001`)
+   - Start locally with:
+     ```bash
+     cd river-eval && npm install && npm run dev
+     ```
 
 4. **Run the Application**
    ```bash

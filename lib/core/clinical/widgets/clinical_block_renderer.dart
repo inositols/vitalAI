@@ -5,6 +5,7 @@ import 'clinical_citation_chip.dart';
 import 'clinical_warning_banner.dart';
 import 'clinical_data_card.dart';
 import 'action_block_widget.dart';
+import '../../genui/widgets/genui_formatted_text.dart';
 import '../../theme/design_tokens.dart';
 
 /// Dynamic clinical block renderer that renders ordered response blocks
@@ -47,9 +48,9 @@ class ClinicalBlockRenderer extends StatelessWidget {
               if (textBlock.content.trim().isEmpty) return const SizedBox.shrink();
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6.0),
-                child: Text(
-                  textBlock.content,
-                  style: baseTextStyle ??
+                child: GenUiFormattedText(
+                  text: textBlock.content,
+                  baseStyle: baseTextStyle ??
                       TextStyle(
                         fontSize: 14.5,
                         color: isDark ? Colors.white : AppColors.secondary,

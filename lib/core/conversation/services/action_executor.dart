@@ -1,6 +1,8 @@
 import 'package:uuid/uuid.dart';
 import '../../../../features/activity/data/models/activity_item.dart';
 import '../../../../features/activity/domain/repositories/activity_repository.dart';
+import '../../../../features/ai_assistant/data/models/health_context.dart';
+import '../../../../features/ai_assistant/domain/services/health_context_service.dart';
 import '../../../../features/patients/data/models/clinical_note.dart';
 import '../../../../features/patients/data/models/patient_model.dart';
 import '../../../../features/patients/domain/repositories/patient_repository.dart';
@@ -8,6 +10,8 @@ import '../../../../features/reminders/data/models/reminder_model.dart';
 import '../../../../features/reminders/domain/repositories/reminder_repository.dart';
 import '../../../../features/vitals/data/models/vital_record.dart';
 import '../../../../features/vitals/domain/repositories/vitals_repository.dart';
+import '../../clinical/services/clinical_decision_service.dart';
+import '../../clinical/services/clinical_scope_classifier.dart';
 import '../../di/injection.dart';
 import '../../database/db_service.dart';
 import '../../services/clinical_data_seeder.dart';
@@ -41,6 +45,7 @@ class ActionExecutionResult {
   final dynamic data;
   final String? errorMessage;
   final AppActionType actionType;
+  final Map<String, dynamic> metadata;
 
   const ActionExecutionResult({
     required this.isSuccess,
@@ -48,18 +53,21 @@ class ActionExecutionResult {
     required this.actionType,
     this.data,
     this.errorMessage,
+    this.metadata = const {},
   });
 
   factory ActionExecutionResult.success({
     required String summaryText,
     required AppActionType actionType,
     dynamic data,
+    Map<String, dynamic> metadata = const {},
   }) =>
       ActionExecutionResult(
         isSuccess: true,
         summaryText: summaryText,
         actionType: actionType,
         data: data,
+        metadata: metadata,
       );
 
   factory ActionExecutionResult.failure({
@@ -81,6 +89,9 @@ class ActionExecutor {
   final ReminderRepository reminderRepository;
   final ActivityRepository? activityRepository;
   final AiService? aiService;
+  final HealthContextService? healthContextService;
+  final ClinicalDecisionService clinicalDecisionService;
+  final ClinicalScopeClassifier clinicalScopeClassifier;
 
   // Authorization flag - can check provider authentication credentials
   final bool isAuthorizedProvider;
@@ -91,6 +102,9 @@ class ActionExecutor {
     required this.reminderRepository,
     this.activityRepository,
     this.aiService,
+    this.healthContextService,
+    this.clinicalDecisionService = const ClinicalDecisionService(),
+    this.clinicalScopeClassifier = const ClinicalScopeClassifier(),
     this.isAuthorizedProvider = true,
   });
 
@@ -158,11 +172,28 @@ class ActionExecutor {
     final patientId = state.activePatient?.id ?? (state.parameters['patientId'] as int);
     final patientName = state.activePatient?.name ?? state.parameters['patientName'] ?? 'Patient';
 
-    final systolic = (state.parameters['systolic'] as num).toDouble();
-    final diastolic = (state.parameters['diastolic'] as num).toDouble();
+    final systolic = (state.parameters['systolic'] as num?)?.toDouble();
+    final diastolic = (state.parameters['diastolic'] as num?)?.toDouble();
     final pulse = (state.parameters['pulseRate'] as num?)?.toDouble();
     final temp = (state.parameters['bodyTemperature'] as num?)?.toDouble();
+    final spo2 = (state.parameters['oxygenSaturation'] as num?)?.toDouble();
+    final glucose = (state.parameters['glucoseValue'] as num?)?.toDouble();
+    final glucoseMealContext = state.parameters['glucoseMealContext']?.toString();
+    final weight = (state.parameters['weight'] as num?)?.toDouble();
     final obsDate = state.parameters['date'] as DateTime? ?? DateTime.now();
+
+    PatientModel? patient = state.activePatient;
+    try {
+      patient ??= await patientRepository.getPatientById(patientId);
+    } catch (_) {}
+
+    double? bmi;
+    if (weight != null && patient != null && patient.height > 0) {
+      final heightMeters = patient.height > 3 ? patient.height / 100.0 : patient.height;
+      if (heightMeters > 0) {
+        bmi = double.parse((weight / (heightMeters * heightMeters)).toStringAsFixed(1));
+      }
+    }
 
     final record = VitalRecord()
       ..patientId = patientId
@@ -170,27 +201,88 @@ class ActionExecutor {
       ..diastolic = diastolic
       ..pulseRate = pulse
       ..bodyTemperature = bodyTemperatureInCelsius(temp, state.parameters['tempUnit'])
+      ..oxygenSaturation = spo2
+      ..glucoseValue = glucose
+      ..glucoseMealContext = glucoseMealContext
+      ..weight = weight
+      ..bmi = bmi
+      ..note = state.parameters['note']?.toString()
       ..dateTime = obsDate
       ..updatedAt = DateTime.now();
 
     await vitalsRepository.saveVitalRecord(record);
+
+    if (weight != null && patient != null) {
+      patient.weight = weight;
+      patient.updatedAt = DateTime.now();
+      try {
+        await patientRepository.savePatient(patient);
+      } catch (_) {}
+    }
+
+    List<VitalRecord> history = [];
+    try {
+      history = await vitalsRepository.getVitals(patientId);
+    } catch (_) {}
+
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      latestRecord: record,
+      history: history,
+    );
+
+    final soapDraft = patient != null
+        ? clinicalDecisionService.buildSoapNote(
+            patientName: patient.name,
+            age: patient.age,
+            gender: patient.gender,
+            conditions: patient.medicalConditions,
+            medications: patient.medications,
+            allergies: patient.allergies,
+            medicalNotes: patient.notes ?? '',
+            latestRecord: record,
+            assessment: assessment,
+          )
+        : null;
+
+    final recordedParts = <String>[
+      if (systolic != null && diastolic != null) '${systolic.toInt()}/${diastolic.toInt()} mmHg',
+      if (pulse != null) 'HR ${pulse.toInt()} bpm',
+      if (record.bodyTemperature != null) 'Temp ${record.bodyTemperature!.toStringAsFixed(1)}°C',
+      if (spo2 != null) 'SpO₂ ${spo2.toInt()}%',
+      if (glucose != null) 'Glucose ${glucose.toStringAsFixed(glucose.truncateToDouble() == glucose ? 0 : 1)} ${state.parameters['glucoseUnit'] ?? 'mg/dL'}',
+      if (weight != null) 'Weight ${weight.toStringAsFixed(1)} kg',
+    ];
+    final recordedLabel = recordedParts.isNotEmpty ? recordedParts.join(', ') : 'Vital signs';
 
     // Audit log
     await activityRepository?.logActivity(
       ActivityItem(
         patientId: patientId,
         patientName: patientName,
-        title: 'Blood Pressure Recorded',
-        subtitle: '$systolic/$diastolic mmHg for $patientName',
+        title: systolic != null && diastolic != null ? 'Blood Pressure Recorded' : 'Vitals Recorded',
+        subtitle: '$recordedLabel • ${assessment.acuityLevel.label}',
         category: ActivityCategory.vitals,
         timestamp: DateTime.now(),
       ),
     );
 
+    final alertLead = assessment.alerts.isNotEmpty
+        ? ' ⚠️ ${assessment.alerts.first.title}: ${assessment.alerts.first.recommendation ?? assessment.alerts.first.message}'
+        : '';
+
     return ActionExecutionResult.success(
-      summaryText: 'Successfully recorded $systolic/$diastolic mmHg for $patientName.',
+      summaryText:
+          'Recorded $recordedLabel for $patientName '
+          '(${assessment.bpClassification ?? assessment.acuityLevel.label}; Target ${assessment.bpTarget.formattedTarget}).$alertLead',
       actionType: AppActionType.saveVitalRecord,
       data: record,
+      metadata: {
+        'assessment': assessment,
+        'patient': patient,
+        'latestRecord': record,
+        'soapDraft': ?soapDraft,
+      },
     );
   }
 
@@ -219,46 +311,135 @@ class ActionExecutor {
       patient.notes = duration != null ? '$complaint (duration: $duration)' : complaint;
     }
 
+    final rawConditions = state.parameters['medicalConditions'];
+    if (rawConditions is List) {
+      patient.medicalConditions = rawConditions
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    } else if (rawConditions is String && rawConditions.trim().isNotEmpty) {
+      patient.medicalConditions = rawConditions
+          .split(RegExp(r'\s*,\s*'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    final rawMedications = state.parameters['medications'];
+    if (rawMedications is List) {
+      patient.medications = rawMedications
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    } else if (rawMedications is String && rawMedications.trim().isNotEmpty) {
+      patient.medications = rawMedications
+          .split(RegExp(r'\s*,\s*'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    final rawAllergies = state.parameters['allergies'];
+    if (rawAllergies is List) {
+      patient.allergies = rawAllergies
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    } else if (rawAllergies is String && rawAllergies.trim().isNotEmpty) {
+      patient.allergies = rawAllergies
+          .split(RegExp(r'\s*,\s*'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    final heightParam = (state.parameters['height'] as num?)?.toDouble();
+    final weightParam = (state.parameters['weight'] as num?)?.toDouble();
+    if (heightParam != null && heightParam > 0) patient.height = heightParam;
+    if (weightParam != null && weightParam > 0) patient.weight = weightParam;
+
     await patientRepository.savePatient(patient);
 
-    // Save initial vitals if provided during creation
+    // Save initial vitals if provided during creation (without fabricating missing BP!)
     final systolic = (state.parameters['systolic'] as num?)?.toDouble();
     final diastolic = (state.parameters['diastolic'] as num?)?.toDouble();
     final temp = (state.parameters['bodyTemperature'] as num?)?.toDouble();
     final pulse = (state.parameters['pulseRate'] as num?)?.toDouble();
+    final spo2 = (state.parameters['oxygenSaturation'] as num?)?.toDouble();
+    final glucose = (state.parameters['glucoseValue'] as num?)?.toDouble();
+    final glucoseMealContext = state.parameters['glucoseMealContext']?.toString();
 
-    if (systolic != null || diastolic != null || temp != null || pulse != null) {
-      final initialRecord = VitalRecord()
+    VitalRecord? initialRecord;
+    if (systolic != null ||
+        diastolic != null ||
+        temp != null ||
+        pulse != null ||
+        spo2 != null ||
+        glucose != null ||
+        weightParam != null) {
+      double? bmi;
+      if (weightParam != null && patient.height > 0) {
+        final hm = patient.height > 3 ? patient.height / 100.0 : patient.height;
+        if (hm > 0) bmi = double.parse((weightParam / (hm * hm)).toStringAsFixed(1));
+      }
+      initialRecord = VitalRecord()
         ..patientId = patient.id
-        ..systolic = systolic ?? 120
-        ..diastolic = diastolic ?? 80
+        ..systolic = systolic
+        ..diastolic = diastolic
         ..pulseRate = pulse
         ..bodyTemperature = bodyTemperatureInCelsius(temp, state.parameters['tempUnit'])
+        ..oxygenSaturation = spo2
+        ..glucoseValue = glucose
+        ..glucoseMealContext = glucoseMealContext
+        ..weight = weightParam
+        ..bmi = bmi
         ..dateTime = DateTime.now()
         ..updatedAt = DateTime.now();
       await vitalsRepository.saveVitalRecord(initialRecord);
     }
+
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      latestRecord: initialRecord,
+      history: initialRecord != null ? [initialRecord] : const [],
+    );
 
     // Auto-select newly registered patient
     if (locator.isRegistered<PatientBloc>()) {
       locator<PatientBloc>().add(PatientSelected(patient));
     }
 
+    final detailParts = <String>[
+      if (patient.medicalConditions.isNotEmpty) 'Conditions: ${patient.medicalConditions.join(', ')}',
+      if (patient.medications.isNotEmpty) 'Drugs: ${patient.medications.join(', ')}',
+      if (patient.allergies.isNotEmpty) 'Allergies: ${patient.allergies.join(', ')}',
+      if (initialRecord != null) 'Initial vitals saved',
+    ];
+    final extraSummary = detailParts.isNotEmpty ? ' (${detailParts.join(' • ')})' : '';
+    final alertNote = assessment.alerts.isNotEmpty
+        ? ' ⚠️ ${assessment.alerts.first.title}: ${assessment.alerts.first.recommendation ?? assessment.alerts.first.message}'
+        : '';
+
     await activityRepository?.logActivity(
       ActivityItem(
         patientId: patient.id,
         patientName: patient.name,
         title: 'New Patient Registered',
-        subtitle: 'Profile created for ${patient.name}',
+        subtitle: 'Profile created for ${patient.name}$extraSummary',
         category: ActivityCategory.patients,
         timestamp: DateTime.now(),
       ),
     );
 
     return ActionExecutionResult.success(
-      summaryText: 'Successfully created patient profile for ${patient.name}.',
+      summaryText: 'Successfully created patient profile for ${patient.name}$extraSummary.$alertNote',
       actionType: AppActionType.createPatient,
       data: patient,
+      metadata: {
+        'assessment': assessment,
+        'latestRecord': ?initialRecord,
+        'patient': patient,
+      },
     );
   }
 
@@ -343,10 +524,67 @@ class ActionExecutor {
       patient.emergencyContact = newValue;
     } else if (field == 'notes') {
       patient.notes = newValue;
+    } else if (field == 'height') {
+      final parsedH = double.tryParse(newValue);
+      if (parsedH != null && parsedH > 0) patient.height = parsedH;
+    } else if (field == 'weight') {
+      final parsedW = double.tryParse(newValue);
+      if (parsedW != null && parsedW > 0) patient.weight = parsedW;
+    } else if (field == 'medications') {
+      final additions = newValue
+          .split(RegExp(r'\s*,\s*|\s+and\s+', caseSensitive: false))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty);
+      final updated = List<String>.from(patient.medications);
+      for (final item in additions) {
+        if (!updated.any((e) => e.toLowerCase() == item.toLowerCase())) {
+          updated.add(item);
+        }
+      }
+      patient.medications = updated;
+    } else if (field == 'medicalConditions') {
+      final additions = newValue
+          .split(RegExp(r'\s*,\s*|\s+and\s+', caseSensitive: false))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty);
+      final updated = List<String>.from(patient.medicalConditions);
+      for (final item in additions) {
+        if (!updated.any((e) => e.toLowerCase() == item.toLowerCase())) {
+          updated.add(item);
+        }
+      }
+      patient.medicalConditions = updated;
+    } else if (field == 'allergies') {
+      final additions = newValue
+          .split(RegExp(r'\s*,\s*|\s+and\s+', caseSensitive: false))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty);
+      final updated = List<String>.from(patient.allergies);
+      for (final item in additions) {
+        if (!updated.any((e) => e.toLowerCase() == item.toLowerCase())) {
+          updated.add(item);
+        }
+      }
+      patient.allergies = updated;
     }
     patient.updatedAt = DateTime.now();
 
     await patientRepository.savePatient(patient);
+
+    List<VitalRecord> vitals = [];
+    try {
+      vitals = await vitalsRepository.getVitals(patient.id);
+      vitals.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    } catch (_) {}
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      latestRecord: vitals.isNotEmpty ? vitals.last : null,
+      history: vitals,
+    );
+
+    if (locator.isRegistered<PatientBloc>()) {
+      locator<PatientBloc>().add(PatientSelected(patient));
+    }
 
     await activityRepository?.logActivity(
       ActivityItem(
@@ -359,10 +597,19 @@ class ActionExecutor {
       ),
     );
 
+    final alertNote = assessment.alerts.isNotEmpty
+        ? ' ⚠️ ${assessment.alerts.first.title}: ${assessment.alerts.first.recommendation ?? assessment.alerts.first.message}'
+        : '';
+
     return ActionExecutionResult.success(
-      summaryText: 'Updated $field for ${patient.name}.',
+      summaryText: 'Updated $field ($newValue) for ${patient.name}.$alertNote',
       actionType: AppActionType.updatePatientInfo,
       data: patient,
+      metadata: {
+        'assessment': assessment,
+        'patient': patient,
+        'latestRecord': vitals.isNotEmpty ? vitals.last : null,
+      },
     );
   }
 
@@ -451,11 +698,53 @@ class ActionExecutor {
   Future<ActionExecutionResult> _executeCompareVitals(ConversationWorkflowState state) async {
     final patientId = state.activePatient?.id ?? (state.parameters['patientId'] as int);
     final vitals = await vitalsRepository.getVitals(patientId);
+    PatientModel? patient = state.activePatient;
+    try {
+      patient ??= await patientRepository.getPatientById(patientId);
+    } catch (_) {}
+
+    final sortedVitals = List<VitalRecord>.from(vitals)
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    final latest = sortedVitals.isNotEmpty ? sortedVitals.last : null;
+    final comparison = clinicalDecisionService.compareVitalsWindow(records: sortedVitals);
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      latestRecord: latest,
+      history: sortedVitals,
+    );
+
+    final patientName = patient?.name ?? state.parameters['patientName']?.toString() ?? 'the patient';
+    final String summary;
+    if (vitals.isEmpty) {
+      summary = 'No blood pressure readings are recorded for $patientName yet. Record readings first to compare trends.';
+    } else if (!comparison.hasEnoughData) {
+      summary = 'Only 1 BP reading (${comparison.latestReadingText}) is recorded for $patientName; at least 2 readings are needed to calculate a longitudinal comparison.';
+    } else {
+      final currStr = comparison.currentAvgSystolic != null && comparison.currentAvgDiastolic != null
+          ? '${comparison.currentAvgSystolic!.round()}/${comparison.currentAvgDiastolic!.round()} mmHg'
+          : comparison.latestReadingText;
+      final prevStr = comparison.previousAvgSystolic != null && comparison.previousAvgDiastolic != null
+          ? '${comparison.previousAvgSystolic!.round()}/${comparison.previousAvgDiastolic!.round()} mmHg'
+          : 'prior baseline';
+      final delta = comparison.systolicDelta;
+      final deltaStr = delta != null
+          ? ' (${delta >= 0 ? '+' : ''}${delta.round()} mmHg systolic shift)'
+          : '';
+      summary =
+          "$patientName's recent BP averages $currStr compared to $prevStr$deltaStr. "
+          'Acuity: ${assessment.acuityLevel.label} (Target ${assessment.bpTarget.formattedTarget}).';
+    }
 
     return ActionExecutionResult.success(
-      summaryText: 'Retrieved ${vitals.length} readings for comparison.',
+      summaryText: summary,
       actionType: AppActionType.compareVitals,
       data: vitals,
+      metadata: {
+        'comparison': comparison,
+        'assessment': assessment,
+        'patient': patient,
+        'latestRecord': latest,
+      },
     );
   }
 
@@ -464,11 +753,44 @@ class ActionExecutor {
     final int patientId = rawPid is int ? rawPid : int.tryParse(rawPid?.toString() ?? '') ?? 0;
     final vitals = await vitalsRepository.getVitals(patientId);
     final notes = await patientRepository.getClinicalNotes(patientId);
+    PatientModel? patient = state.activePatient;
+    try {
+      patient ??= await patientRepository.getPatientById(patientId);
+    } catch (_) {}
+
+    final sortedVitals = List<VitalRecord>.from(vitals)
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    final latest = sortedVitals.isNotEmpty ? sortedVitals.last : null;
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      latestRecord: latest,
+      history: sortedVitals,
+    );
+    final soapDraft = patient != null
+        ? clinicalDecisionService.buildSoapNote(
+            patientName: patient.name,
+            age: patient.age,
+            gender: patient.gender,
+            conditions: patient.medicalConditions,
+            medications: patient.medications,
+            allergies: patient.allergies,
+            medicalNotes: patient.notes ?? '',
+            latestRecord: latest,
+            assessment: assessment,
+          )
+        : null;
 
     return ActionExecutionResult.success(
-      summaryText: 'Found ${vitals.length} vitals readings and ${notes.length} clinical notes.',
+      summaryText:
+          'Found ${vitals.length} vitals readings and ${notes.length} clinical notes. ${assessment.clinicalSummary}',
       actionType: AppActionType.queryPatientHistory,
       data: {'vitals': vitals, 'notes': notes},
+      metadata: {
+        'assessment': assessment,
+        'patient': patient,
+        'latestRecord': latest,
+        'soapDraft': ?soapDraft,
+      },
     );
   }
 
@@ -569,26 +891,36 @@ class ActionExecutor {
       );
     }
 
-    // 1. High blood pressure patients query
-    if (lower.contains('high blood pressure') || lower.contains('hypertension') || lower.contains('high bp')) {
+    // 1. High blood pressure / high clinical risk patients query (only when querying patient cohorts)
+    final isCohortFilterQuery = lower.contains('patients requiring review') ||
+        ((lower.contains('patient') || lower.contains('show my') || lower.contains('who has')) &&
+            (lower.contains('high blood pressure') ||
+                lower.contains('hypertension') ||
+                lower.contains('high bp') ||
+                lower.contains('high risk')));
+    if (isCohortFilterQuery) {
       final allPatients = await patientRepository.getPatients();
       final List<PatientModel> highBpPatients = [];
       for (final p in allPatients) {
         final vitals = await vitalsRepository.getVitals(p.id);
-        if (vitals.isNotEmpty) {
-          final latest = vitals.first;
-          if ((latest.systolic != null && latest.systolic! >= 130) ||
-              (latest.diastolic != null && latest.diastolic! >= 80)) {
-            highBpPatients.add(p);
-          }
-        } else if (p.medicalConditions.any((c) => c.toLowerCase().contains('hypertension'))) {
+        vitals.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+        final latest = vitals.isNotEmpty ? vitals.last : null;
+        final assessment = clinicalDecisionService.evaluatePatient(
+          patient: p,
+          latestRecord: latest,
+          history: vitals,
+        );
+        final exceedsTarget = latest != null && !assessment.isAtBpTarget;
+        if (exceedsTarget ||
+            assessment.acuityLevel != ClinicalAcuityLevel.low ||
+            p.medicalConditions.any((c) => c.toLowerCase().contains('hypertension'))) {
           highBpPatients.add(p);
         }
       }
 
       final summary = highBpPatients.isNotEmpty
-          ? 'Found ${highBpPatients.length} patient${highBpPatients.length == 1 ? '' : 's'} with elevated or high blood pressure readings:'
-          : 'No patients currently have elevated blood pressure recorded in the system.';
+          ? 'Found ${highBpPatients.length} patient${highBpPatients.length == 1 ? '' : 's'} above personalized clinical targets or with elevated acuity:'
+          : 'No patients currently exceed personalized blood pressure or acuity thresholds.';
 
       return ActionExecutionResult.success(
         summaryText: summary,
@@ -597,12 +929,31 @@ class ActionExecutor {
       );
     }
 
-    // 2. Try AiService (handles Gemini API and zero-hallucination evidence fallback)
+    // Build real HealthContext for active patient (or resolved patientId) so clinician CDS is never blind to patient data
+    final HealthContext? patientHealthContext = await _resolveHealthContext(state);
+
+    // Enforce healthcare, drugs, disease conditions, and recorded patient scope even offline
+    final scope = clinicalScopeClassifier.classify(
+      utterance,
+      hasActiveHealthContext: patientHealthContext != null || state.chatHistory.isNotEmpty,
+    );
+    if (scope == ClinicalDomainCategory.outOfScope) {
+      final refusal = clinicalScopeClassifier.buildOutOfScopeResponse(utterance);
+      return ActionExecutionResult.success(
+        summaryText: refusal,
+        actionType: AppActionType.generalQuery,
+        data: refusal,
+      );
+    }
+
+    // 2. Try AiService (handles Gemini/River AI, live RAG, claim verification, and memory continuity)
     if (aiService != null) {
       try {
         final aiAnswer = await aiService!.askAssistant(
           utterance,
-          answeredFollowUps: state.parameters,
+          healthContext: patientHealthContext,
+          history: state.chatHistory.isNotEmpty ? state.chatHistory : null,
+          answeredFollowUps: state.parameters.isNotEmpty ? state.parameters : null,
         );
         if (aiAnswer.trim().isNotEmpty &&
             !aiAnswer.toLowerCase().contains('consent required')) {
@@ -610,22 +961,72 @@ class ActionExecutor {
             summaryText: aiAnswer,
             actionType: AppActionType.generalQuery,
             data: aiAnswer,
+            metadata: {
+              'assessment': ?patientHealthContext?.clinicalAssessment,
+              'healthContext': ?patientHealthContext,
+            },
           );
         }
       } catch (_) {}
     }
 
-    // 3. Clinical domain conversational responses (offline, PHI-safe)
-    final answer = _generateClinicalGeneralAnswer(utterance);
+    // 3. Clinical & recorded-patient grounded offline responses
+    final answer = _generateClinicalGeneralAnswer(utterance, patientContext: patientHealthContext);
     return ActionExecutionResult.success(
       summaryText: answer,
       actionType: AppActionType.generalQuery,
       data: answer,
+      metadata: {
+        'assessment': ?patientHealthContext?.clinicalAssessment,
+        'healthContext': ?patientHealthContext,
+      },
     );
   }
 
-  String _generateClinicalGeneralAnswer(String utterance) {
+  Future<HealthContext?> _resolveHealthContext(ConversationWorkflowState state) async {
+    final dynamic rawPid = state.activePatient?.id ?? state.parameters['patientId'];
+    final int? pid = rawPid is int ? rawPid : int.tryParse(rawPid?.toString() ?? '');
+    if (pid == null || pid <= 0) return null;
+    try {
+      final service = healthContextService ??
+          HealthContextService(
+            patientRepository: patientRepository,
+            vitalsRepository: vitalsRepository,
+            clinicalDecisionService: clinicalDecisionService,
+          );
+      return await service.buildHealthContext(pid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _generateClinicalGeneralAnswer(String utterance, {HealthContext? patientContext}) {
     final lower = utterance.toLowerCase().trim();
+
+    if (patientContext != null) {
+      if (lower.contains('medication') || lower.contains('drug') || lower.contains('taking') || lower.contains('prescription')) {
+        final meds = patientContext.medications;
+        final alerts = patientContext.clinicalAssessment?.alerts ?? const [];
+        final alertText = alerts.isNotEmpty
+            ? '\n⚠️ Safety alert: ${alerts.first.title} — ${alerts.first.message}'
+            : '';
+        return meds.isNotEmpty
+            ? 'Recorded medications for ${patientContext.patientName}: ${meds.join(', ')}.$alertText'
+            : 'No medications are currently recorded for ${patientContext.patientName}. You can say "Add medication [drug name] for ${patientContext.patientName}" to record one.';
+      }
+      if (lower.contains('condition') || lower.contains('disease') || lower.contains('diagnosis')) {
+        final conds = patientContext.conditions;
+        return conds.isNotEmpty
+            ? 'Recorded disease conditions for ${patientContext.patientName}: ${conds.join(', ')}.'
+            : 'No disease conditions are currently recorded for ${patientContext.patientName}. You can say "Add condition [condition] for ${patientContext.patientName}" to record one.';
+      }
+      if (lower.contains('allergy') || lower.contains('allergies') || lower.contains('allergic')) {
+        final allergies = patientContext.allergies;
+        return allergies.isNotEmpty
+            ? 'Recorded allergies for ${patientContext.patientName}: ${allergies.join(', ')}.'
+            : 'No known allergies are recorded in ${patientContext.patientName}\'s profile. Confirm clinically before prescribing.';
+      }
+    }
 
     if (lower.contains('hello') ||
         lower.contains('hi') ||

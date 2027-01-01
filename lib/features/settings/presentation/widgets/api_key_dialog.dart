@@ -41,7 +41,7 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
         children: [
           Icon(Icons.auto_awesome_rounded, color: AppColors.tertiary, size: 24),
           SizedBox(width: 10),
-          Text('Gemini API Key'),
+          Expanded(child: Text('AI Provider API Key')),
         ],
       ),
       content: Column(
@@ -49,7 +49,7 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Enter your custom Gemini API Key for live AI responses and recommendations.',
+            'Enter your River AI (rv_...) or Google Gemini (AIza...) API Key for live clinical AI responses. Stored locally using encrypted storage.',
             style: TextStyle(
               fontSize: 13,
               color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -61,8 +61,8 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
             controller: _apiKeyController,
             obscureText: _obscureKey,
             decoration: InputDecoration(
-              hintText: 'AIzaSy...',
-              labelText: 'API Key',
+              hintText: 'rv_... or AIzaSy...',
+              labelText: 'River AI or Gemini Key',
               prefixIcon: const Icon(Icons.key_rounded),
               suffixIcon: IconButton(
                 icon: Icon(

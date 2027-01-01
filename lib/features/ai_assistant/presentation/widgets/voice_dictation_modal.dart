@@ -52,7 +52,7 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
           if (mounted) {
             setState(() {
               _isListening = false;
-              _statusMessage = 'Speech engine notice. Tap a preset voice chip or type below.';
+              _statusMessage = 'Speech recognition error (${err.errorMsg}). Check microphone permission or edit text below.';
             });
           }
         },
@@ -62,8 +62,8 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
         setState(() {
           _speechAvailable = available;
           _statusMessage = available
-              ? 'Microphone ready. Speak now or tap presets.'
-              : 'Speech engine unavailable on emulator. Tap a voice preset or type text below.';
+              ? 'Microphone ready. Speak clearly or tap a suggested prompt.'
+              : 'Microphone speech recognition unavailable. Check permissions or type your question below.';
           if (available) _startListening();
         });
       }
@@ -71,7 +71,7 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
       if (mounted) {
         setState(() {
           _speechAvailable = false;
-          _statusMessage = 'Emulator voice mode active. Tap a preset below or type text.';
+          _statusMessage = 'Unable to initialize speech recognition. Type your clinical question below.';
         });
       }
     }
@@ -79,14 +79,16 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
 
   void _startListening() async {
     if (!_speechAvailable) {
-      // Emulator / Demo fallback simulation
-      _simulateVoiceInput(_voicePresets[0]);
+      setState(() {
+        _isListening = false;
+        _statusMessage = 'Microphone unavailable or permission denied. Please grant mic access or type below.';
+      });
       return;
     }
     try {
       setState(() {
         _isListening = true;
-        _statusMessage = 'Listening... Speak now';
+        _statusMessage = 'Listening... Speak now (you can review & edit before sending)';
       });
       await _speech!.listen(
         onResult: (res) {
@@ -106,32 +108,17 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
         ),
       );
     } catch (e) {
-      if (mounted) setState(() { _isListening = false; _statusMessage = 'Error: $e'; });
+      if (mounted) setState(() { _isListening = false; _statusMessage = 'Microphone error: $e'; });
     }
   }
 
-  void _simulateVoiceInput(String text) async {
+  void _applyQuickPrompt(String text) {
     setState(() {
-      _isListening = true;
-      _statusMessage = 'Simulating voice recognition...';
-      _textController.clear();
+      _isListening = false;
+      _textController.text = text;
+      _textController.selection = TextSelection.collapsed(offset: text.length);
+      _statusMessage = 'Prompt loaded. Review or edit before sending.';
     });
-
-    for (int i = 1; i <= text.length; i++) {
-      await Future.delayed(const Duration(milliseconds: 30));
-      if (!mounted) return;
-      setState(() {
-        _textController.text = text.substring(0, i);
-        _textController.selection = TextSelection.collapsed(offset: _textController.text.length);
-      });
-    }
-
-    if (mounted) {
-      setState(() {
-        _isListening = false;
-        _statusMessage = 'Voice dictation simulated.';
-      });
-    }
   }
 
   void _stopListening() async {
@@ -215,7 +202,7 @@ class _VoiceDictationModalState extends State<VoiceDictationModal> with SingleTi
                   return ActionChip(
                     avatar: const Icon(Icons.graphic_eq_rounded, size: 14),
                     label: Text(preset, style: const TextStyle(fontSize: 11)),
-                    onPressed: () => _simulateVoiceInput(preset),
+                    onPressed: () => _applyQuickPrompt(preset),
                   );
                 }).toList(),
               ),

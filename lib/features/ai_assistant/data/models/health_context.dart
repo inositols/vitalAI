@@ -1,3 +1,6 @@
+import '../../../../core/clinical/services/clinical_decision_service.dart';
+import '../../../../features/vitals/data/models/vital_record.dart';
+
 /// HealthMetricTrend represents trend analysis for a specific vital metric.
 class MetricTrend {
   final double? average;
@@ -44,6 +47,9 @@ class HealthContext {
   final List<String> recentSymptoms; // derived from notes/tags
   final int totalVitalsCount;
   final DateTime? latestVitalDate;
+  final List<VitalRecord> recentRecords;
+  final VitalRecord? latestRecord;
+  final ClinicalAssessment? clinicalAssessment;
 
   const HealthContext({
     required this.patientId,
@@ -65,6 +71,9 @@ class HealthContext {
     required this.recentSymptoms,
     required this.totalVitalsCount,
     this.latestVitalDate,
+    this.recentRecords = const [],
+    this.latestRecord,
+    this.clinicalAssessment,
   });
 
   /// Check whether any vitals readings are present.
@@ -168,6 +177,31 @@ class HealthContext {
         buffer.writeln('  • $s');
       }
     }
+
+    if (recentRecords.isNotEmpty) {
+      buffer.writeln('\nChronological Recent Measurements (Latest First):');
+      for (final r in recentRecords.reversed.take(5)) {
+        final parts = <String>[];
+        if (r.systolic != null && r.diastolic != null) {
+          parts.add('BP ${r.systolic!.toInt()}/${r.diastolic!.toInt()} mmHg');
+        }
+        if (r.pulseRate != null) parts.add('HR ${r.pulseRate!.toInt()} bpm');
+        if (r.oxygenSaturation != null) parts.add('SpO2 ${r.oxygenSaturation!.toStringAsFixed(0)}%');
+        if (r.glucoseValue != null) parts.add('Glucose ${r.glucoseValue!.toStringAsFixed(0)} mg/dL');
+        if (r.bodyTemperature != null) parts.add('Temp ${r.bodyTemperature!.toStringAsFixed(1)} C');
+        if (parts.isNotEmpty) {
+          buffer.writeln('  • [${r.dateTime.toIso8601String().substring(0, 16)}] ${parts.join(', ')}');
+        }
+      }
+    }
+
+    final assessment = clinicalAssessment ??
+        const ClinicalDecisionService().evaluatePatient(
+          context: this,
+          latestRecord: latestRecord,
+          history: recentRecords,
+        );
+    buffer.writeln('\n${assessment.toClinicianContextString()}');
 
     return buffer.toString();
   }

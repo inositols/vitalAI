@@ -191,7 +191,11 @@ class GenUiActionHandler {
 
   /// Sends a follow-up query directly into the AI Assistant chat.
   static void askFollowUp(BuildContext context, String query) {
-    context.read<AiAssistantBloc>().add(AiAssistantSendMessage(query));
+    try {
+      context.read<AiAssistantBloc>().add(AiAssistantSendMessage(query));
+    } catch (_) {
+      // No AiAssistantBloc in scope (e.g., standalone VoiceAiPage handles via callback).
+    }
   }
 
   /// Safely resolves and executes a GenUI follow-up interaction (question, navigation, vital data action, information expansion).
@@ -205,17 +209,22 @@ class GenUiActionHandler {
         final query = action.effectivePrompt;
         if (query.trim().isEmpty) return;
 
-        // Ensure active patient context is preserved
-        final patientState = context.read<PatientBloc>().state;
-        final patientId = patientState is PatientLoadSuccess && patientState.activePatient != null
-            ? patientState.activePatient!.id
-            : 0;
+        // Ensure active patient context is preserved when PatientBloc is available
+        int patientId = 0;
+        try {
+          final patientState = context.read<PatientBloc>().state;
+          if (patientState is PatientLoadSuccess && patientState.activePatient != null) {
+            patientId = patientState.activePatient!.id;
+          }
+        } catch (_) {}
 
         // Dispatches follow-up as a structured user message into conversation with active patient context
-        context.read<AiAssistantBloc>().add(AiAssistantSendMessage(
-          query,
-          patientId: patientId,
-        ));
+        try {
+          context.read<AiAssistantBloc>().add(AiAssistantSendMessage(
+            query,
+            patientId: patientId,
+          ));
+        } catch (_) {}
         break;
 
       case GenUiActionType.navigation:
@@ -281,7 +290,7 @@ class GenUiActionHandler {
 
       case GenUiActionType.unknown:
         if (action.prompt != null && action.prompt!.trim().isNotEmpty) {
-          context.read<AiAssistantBloc>().add(AiAssistantSendMessage(action.prompt!.trim()));
+          askFollowUp(context, action.prompt!.trim());
         } else if (action.destination != null && GenUiValidRoutes.isSafeDestination(action.destination)) {
           context.go(GenUiValidRoutes.resolveRoute(action.destination));
         }

@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/extensions/build_context_ext.dart';
 import '../../../../core/genui/genui_renderer.dart';
+import '../../../../core/genui/models/genui_component_model.dart';
 import '../../../../core/services/ai_audio_service.dart';
 import '../../../../core/theme/design_tokens.dart';
 import '../../data/models/chat_message.dart';
@@ -208,6 +210,16 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                             ),
                           );
                         } catch (_) {}
+                      },
+                      onActionTriggered: (action, parameters) {
+                        final rawRoute = parameters?['route']?.toString() ?? action;
+                        if (GenUiValidRoutes.isSafeDestination(rawRoute)) {
+                          context.push(GenUiValidRoutes.resolveRoute(rawRoute));
+                        } else if (action == 'log_vital') {
+                          context.push('/add-vital');
+                        } else if (action == 'export_pdf') {
+                          context.push('/history');
+                        }
                       },
                     )
                   else

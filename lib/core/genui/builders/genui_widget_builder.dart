@@ -5,9 +5,17 @@ import '../widgets/fallback_card_widget.dart';
 
 /// Builder factory that safely resolves component models to interactive Flutter widgets.
 class GenUiWidgetBuilder {
-  static Widget build(BuildContext context, GenUiComponentModel model) {
+  static Widget build(
+    BuildContext context,
+    GenUiComponentModel model, {
+    Function(String action, Map<String, dynamic>? parameters)? onActionTriggered,
+  }) {
     try {
-      return WidgetRegistry().buildWidget(context, model);
+      return WidgetRegistry().buildWidget(
+        context,
+        model,
+        onActionTriggered: onActionTriggered,
+      );
     } catch (e) {
       debugPrint("GenUiWidgetBuilder error building component '${model.type}': $e");
       return FallbackCardWidget(

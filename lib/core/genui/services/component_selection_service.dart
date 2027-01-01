@@ -21,19 +21,43 @@ class ComponentSelectionService {
     String? complaint,
     String? duration,
     String? bloodPressure,
+    List<String>? medicalConditions,
+    List<String>? medications,
+    List<String>? allergies,
+    double? temperature,
+    double? pulse,
+    double? spo2,
+    double? glucose,
+    double? weight,
     List<String>? missingFields,
   }) {
+    final patientData = <String, dynamic>{
+      'name': name,
+      'age': age,
+      'complaint': complaint,
+      'duration': duration,
+      'bloodPressure': bloodPressure,
+      'missingFields': missingFields ?? ['Conditions', 'Medications', 'Allergies', 'Temperature'],
+    };
+    if (medicalConditions != null && medicalConditions.isNotEmpty) {
+      patientData['medicalConditions'] = medicalConditions;
+    }
+    if (medications != null && medications.isNotEmpty) {
+      patientData['medications'] = medications;
+    }
+    if (allergies != null && allergies.isNotEmpty) {
+      patientData['allergies'] = allergies;
+    }
+    if (temperature != null) patientData['temperature'] = temperature;
+    if (pulse != null) patientData['pulse'] = pulse;
+    if (spo2 != null) patientData['spo2'] = spo2;
+    if (glucose != null) patientData['glucoseValue'] = glucose;
+    if (weight != null) patientData['weight'] = weight;
+
     final patientCard = GenUiComponent(
       id: 'editable_patient_card',
       type: GenUiComponentTypes.editablePatientCard,
-      data: {
-        'name': name,
-        'age': age,
-        'complaint': complaint,
-        'duration': duration,
-        'bloodPressure': bloodPressure,
-        'missingFields': missingFields ?? ['Temperature', 'Medications', 'Clinical notes'],
-      },
+      data: patientData,
       actions: const [
         GenUiAction(id: 'edit_patient', type: GenUiActionType.editPatient, label: 'Edit information'),
         GenUiAction(id: 'add_more', type: GenUiActionType.addInformation, label: 'Add more information'),
@@ -85,20 +109,26 @@ class ComponentSelectionService {
     double? systolic,
     double? diastolic,
     double? spo2,
+    double? glucoseValue,
+    double? weight,
   }) {
+    final vitalsData = <String, dynamic>{
+      'patientId': patientId,
+      'patientName': patientName,
+      'temperature': temperature,
+      'pulse': pulse,
+      'systolic': systolic,
+      'diastolic': diastolic,
+      'spo2': spo2,
+      'timestamp': DateTime.now().toIso8601String(),
+    };
+    if (glucoseValue != null) vitalsData['glucoseValue'] = glucoseValue;
+    if (weight != null) vitalsData['weight'] = weight;
+
     final vitalsCard = GenUiComponent(
       id: 'vital_input_card',
       type: GenUiComponentTypes.vitalInputCard,
-      data: {
-        'patientId': patientId,
-        'patientName': patientName,
-        'temperature': temperature,
-        'pulse': pulse,
-        'systolic': systolic,
-        'diastolic': diastolic,
-        'spo2': spo2,
-        'timestamp': DateTime.now().toIso8601String(),
-      },
+      data: vitalsData,
       actions: const [
         GenUiAction(id: 'confirm_vitals', type: GenUiActionType.confirmSave, label: 'Confirm and Save'),
         GenUiAction(id: 'cancel_vitals', type: GenUiActionType.cancelWorkflow, label: 'Cancel'),
@@ -180,7 +210,7 @@ class ComponentSelectionService {
     );
   }
 
-  /// Scenario 3: Patient question (Show latest vital signs)
+  /// Scenario 3: Patient question (Show latest vital signs strictly from recorded data)
   GenUiResponse buildLatestVitalsResponse({
     required String patientName,
     required int patientId,
@@ -188,16 +218,19 @@ class ComponentSelectionService {
     String? timestamp,
     List<double>? historicalBpPoints,
   }) {
+    final bpVal = latestVitals['Blood Pressure'] ?? latestVitals['bp'];
+    final hasBp = bpVal != null && bpVal.toString().trim().isNotEmpty;
+
     final chartOrSummary = GenUiComponent(
       id: 'latest_vitals_chart',
-      type: GenUiComponentTypes.chartCard,
+      type: hasBp ? GenUiComponentTypes.chartCard : GenUiComponentTypes.clinicalSummaryCard,
       data: {
         'title': "$patientName's Latest Vitals & Trend",
         'metric': 'Blood Pressure',
-        'latestReading': latestVitals['Blood Pressure'] ?? latestVitals['bp'] ?? '118/76',
+        'latestReading': hasBp ? bpVal : 'Not recorded',
         'unit': 'mmHg',
-        'timestamp': timestamp ?? 'Today • 09:41 AM',
-        'dataPoints': historicalBpPoints ?? [122.0, 120.0, 118.0, 118.0],
+        'timestamp': timestamp ?? 'Recorded in chart',
+        'dataPoints': historicalBpPoints ?? const <double>[],
       },
     );
 
@@ -206,28 +239,67 @@ class ComponentSelectionService {
         id: 'compare_readings',
         type: GenUiActionType.compareVitals,
         label: 'Compare readings',
-        payload: {'patientId': patientId},
+        payload: {'patientId': patientId, 'patientName': patientName},
       ),
       GenUiAction(
         id: 'view_complete_history',
         type: GenUiActionType.viewVitalHistory,
         label: 'View complete history',
-        payload: {'patientId': patientId},
+        payload: {'patientId': patientId, 'patientName': patientName},
       ),
       GenUiAction(
         id: 'record_new_vitals',
         type: GenUiActionType.recordVitals,
         label: 'Record new vitals',
-        payload: {'patientId': patientId},
+        payload: {'patientId': patientId, 'patientName': patientName},
       ),
     ];
 
-    final bpStr = latestVitals['Blood Pressure'] ?? latestVitals['bp'] ?? '118/76 mmHg';
+    final bpStr = hasBp ? '$bpVal' : 'not yet recorded';
     return GenUiResponse(
-      message: "$patientName's latest blood pressure reading is $bpStr.",
+      message: hasBp
+          ? "$patientName's latest blood pressure reading is $bpStr."
+          : "No blood pressure readings are currently recorded for $patientName.",
       components: [chartOrSummary],
       suggestions: suggestions,
       context: {'patientId': patientId, 'patientName': patientName},
+    );
+  }
+
+  /// Clinician Point-of-Care Risk Stratification card builder
+  GenUiResponse buildClinicalRiskAssessmentResponse({
+    required String patientName,
+    required int patientId,
+    required double scorePercentage,
+    required String riskLevel,
+    required String categoryDescription,
+    required List<String> contributingFactors,
+    required String recommendation,
+  }) {
+    final riskCard = GenUiComponent(
+      id: 'clinical_risk_gauge_$patientId',
+      type: 'risk_gauge_card',
+      data: {
+        'title': 'Clinical Acuity Risk — $patientName',
+        'scorePercentage': scorePercentage,
+        'riskLevel': riskLevel,
+        'categoryDescription': categoryDescription,
+        'contributingFactors': contributingFactors,
+        'recommendation': recommendation,
+      },
+    );
+
+    return GenUiResponse(
+      message: 'Clinical risk stratification for $patientName: $categoryDescription',
+      components: [riskCard],
+      suggestions: suggestionService.resolveSuggestions(
+        intent: 'clinical_risk',
+        workflowStatus: 'completed',
+        patientId: patientId.toString(),
+        patientName: patientName,
+        hasCompletedAction: true,
+      ),
+      context: {'patientId': patientId, 'patientName': patientName, 'intent': 'clinical_risk'},
     );
   }
 

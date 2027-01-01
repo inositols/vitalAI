@@ -50,6 +50,14 @@ class GenUiEngine {
     String? complaint,
     String? duration,
     String? bloodPressure,
+    List<String>? medicalConditions,
+    List<String>? medications,
+    List<String>? allergies,
+    double? temperature,
+    double? pulse,
+    double? spo2,
+    double? glucose,
+    double? weight,
   }) {
     final res = componentSelectionService.buildPatientCreationExtractionResponse(
       name: name,
@@ -57,6 +65,14 @@ class GenUiEngine {
       complaint: complaint,
       duration: duration,
       bloodPressure: bloodPressure,
+      medicalConditions: medicalConditions,
+      medications: medications,
+      allergies: allergies,
+      temperature: temperature,
+      pulse: pulse,
+      spo2: spo2,
+      glucose: glucose,
+      weight: weight,
     );
     return validator.validateResponse(res);
   }
@@ -70,6 +86,8 @@ class GenUiEngine {
     double? systolic,
     double? diastolic,
     double? spo2,
+    double? glucoseValue,
+    double? weight,
   }) {
     final res = componentSelectionService.buildVitalsEntryResponse(
       patientName: patientName,
@@ -79,6 +97,8 @@ class GenUiEngine {
       systolic: systolic,
       diastolic: diastolic,
       spo2: spo2,
+      glucoseValue: glucoseValue,
+      weight: weight,
     );
     return validator.validateResponse(res);
   }

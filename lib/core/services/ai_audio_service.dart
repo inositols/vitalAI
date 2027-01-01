@@ -1,6 +1,46 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Represents an installed device TTS voice option.
+class TtsVoiceOption {
+  final String name;
+  final String locale;
+  final bool isEnhancedOrNatural;
+
+  const TtsVoiceOption({
+    required this.name,
+    required this.locale,
+    this.isEnhancedOrNatural = false,
+  });
+
+  String get id => '$locale::$name';
+
+  String get displayName {
+    final clean = name
+        .replaceAll(RegExp(r'^en[-_][a-zA-Z]{2}[-_]x[-_]'), '')
+        .replaceAll(RegExp(r'-local$|-network$'), '')
+        .replaceAll(RegExp(r'_+|-+'), ' ')
+        .trim();
+    return clean.isEmpty ? name : clean;
+  }
+
+  Map<String, String> toTtsMap() => {'name': name, 'locale': locale};
+
+  static bool detectNatural(String rawName, String rawQuality) {
+    final lower = '$rawName $rawQuality'.toLowerCase();
+    return lower.contains('enhanced') ||
+        lower.contains('premium') ||
+        lower.contains('natural') ||
+        lower.contains('neural') ||
+        lower.contains('wavenet') ||
+        lower.contains('studio') ||
+        lower.contains('siri') ||
+        lower.contains('high') ||
+        lower.contains('very_high');
+  }
+}
 
 /// Playback status of chat audio / TTS engine.
 enum AudioPlaybackStatus {
@@ -55,21 +95,37 @@ class AudioPlaybackState {
 /// Features clean clinical text sanitization, multi-turn playback coordination,
 /// speed regulation, and responsive audio status broadcasting.
 class AiAudioService {
+  static const String _prefVoiceName = 'vitalai_tts_voice_name';
+  static const String _prefVoiceLocale = 'vitalai_tts_voice_locale';
+
   final FlutterTts _tts;
   final _stateController = StreamController<AudioPlaybackState>.broadcast();
 
   AudioPlaybackState _currentState = const AudioPlaybackState();
   bool _isInitialized = false;
+  TtsVoiceOption? _selectedVoice;
+  Completer<void>? _speakCompleter;
 
   AiAudioService({FlutterTts? tts}) : _tts = tts ?? FlutterTts() {
     _init();
   }
+
+  /// Currently selected device TTS voice (null if platform default).
+  TtsVoiceOption? get selectedVoice => _selectedVoice;
 
   /// Current audio playback state snapshot
   AudioPlaybackState get currentState => _currentState;
 
   /// Observable broadcast stream for UI components
   Stream<AudioPlaybackState> get stateStream => _stateController.stream;
+
+  void _completePendingSpeak() {
+    final c = _speakCompleter;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+    _speakCompleter = null;
+  }
 
   Future<void> _init() async {
     if (_isInitialized) return;
@@ -88,12 +144,14 @@ class AiAudioService {
           status: AudioPlaybackStatus.stopped,
           progress: 1.0,
         ));
+        _completePendingSpeak();
       });
 
       _tts.setCancelHandler(() {
         _updateState(_currentState.copyWith(
           status: AudioPlaybackStatus.stopped,
         ));
+        _completePendingSpeak();
       });
 
       _tts.setPauseHandler(() {
@@ -109,6 +167,7 @@ class AiAudioService {
           status: AudioPlaybackStatus.error,
           errorMessage: msg?.toString() ?? 'Audio playback error',
         ));
+        _completePendingSpeak();
       });
 
       _tts.setProgressHandler((String text, int start, int end, String word) {
@@ -119,8 +178,143 @@ class AiAudioService {
       });
 
       _isInitialized = true;
+      await _restoreOrSelectBestVoice();
     } catch (e) {
       debugPrint('[AiAudioService] TTS engine initialization warning: $e');
+    }
+  }
+
+  /// Lists device TTS voices, prioritizing natural/enhanced English voices first.
+  Future<List<TtsVoiceOption>> getAvailableVoices({bool englishOnly = true}) async {
+    await _init();
+    try {
+      final raw = await _tts.getVoices;
+      if (raw is! List) return const [];
+
+      final options = <TtsVoiceOption>[];
+      final seen = <String>{};
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final name = item['name']?.toString().trim() ?? '';
+        final locale = item['locale']?.toString().trim() ?? '';
+        final quality = item['quality']?.toString() ?? '';
+        if (name.isEmpty || locale.isEmpty) continue;
+        if (englishOnly && !locale.toLowerCase().startsWith('en')) continue;
+
+        final opt = TtsVoiceOption(
+          name: name,
+          locale: locale,
+          isEnhancedOrNatural: TtsVoiceOption.detectNatural(name, quality),
+        );
+        if (seen.add(opt.id)) {
+          options.add(opt);
+        }
+      }
+
+      options.sort((a, b) {
+        if (a.isEnhancedOrNatural != b.isEnhancedOrNatural) {
+          return a.isEnhancedOrNatural ? -1 : 1;
+        }
+        final localeCmp = a.locale.compareTo(b.locale);
+        if (localeCmp != 0) return localeCmp;
+        return a.name.compareTo(b.name);
+      });
+      return options;
+    } catch (e) {
+      debugPrint('[AiAudioService] Could not query TTS voices: $e');
+      return const [];
+    }
+  }
+
+  /// Sets and persists the user's preferred device TTS voice.
+  Future<void> setVoice(TtsVoiceOption voice) async {
+    await _init();
+    try {
+      await _tts.setVoice(voice.toTtsMap());
+      _selectedVoice = voice;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefVoiceName, voice.name);
+        await prefs.setString(_prefVoiceLocale, voice.locale);
+      } catch (_) {}
+    } catch (e) {
+      debugPrint('[AiAudioService] Failed to set TTS voice: $e');
+    }
+  }
+
+  Future<void> _restoreOrSelectBestVoice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedName = prefs.getString(_prefVoiceName);
+      final savedLocale = prefs.getString(_prefVoiceLocale);
+      final voices = await getAvailableVoices(englishOnly: true);
+      if (voices.isEmpty) return;
+
+      if (savedName != null && savedLocale != null) {
+        final match = voices.where(
+          (v) => v.name == savedName && v.locale == savedLocale,
+        );
+        if (match.isNotEmpty) {
+          await _tts.setVoice(match.first.toTtsMap());
+          _selectedVoice = match.first;
+          return;
+        }
+      }
+
+      // Prefer the most natural/enhanced English voice by default (like Ana)
+      final best = voices.first;
+      await _tts.setVoice(best.toTtsMap());
+      _selectedVoice = best;
+    } catch (_) {
+      // Safe fallback to OS default voice
+    }
+  }
+
+  /// Speaks [rawText] and awaits completion, cancellation, or error so a
+  /// hands-free voice loop can immediately resume listening afterwards.
+  Future<void> speakAndWait({
+    required String messageId,
+    required String rawText,
+  }) async {
+    await _init();
+    await stop();
+
+    final cleanedText = cleanTextForSpeech(rawText);
+    if (cleanedText.trim().isEmpty) return;
+
+    final completer = Completer<void>();
+    _speakCompleter = completer;
+
+    _updateState(AudioPlaybackState(
+      messageId: messageId,
+      status: AudioPlaybackStatus.playing,
+      progress: 0.0,
+      speechRate: _currentState.speechRate,
+    ));
+
+    try {
+      await _tts.awaitSpeakCompletion(false);
+    } catch (_) {}
+
+    try {
+      final res = await _tts.speak(cleanedText);
+      if (res == 0) {
+        _completePendingSpeak();
+      }
+      // Guard with a bounded timeout so the loop never stalls if a platform
+      // engine drops the completion callback.
+      final maxMs = (cleanedText.length * 110).clamp(4000, 90000);
+      await completer.future.timeout(
+        Duration(milliseconds: maxMs),
+        onTimeout: () => _completePendingSpeak(),
+      );
+    } catch (e) {
+      debugPrint('[AiAudioService] speakAndWait error: $e');
+      _completePendingSpeak();
+      _updateState(_currentState.copyWith(
+        status: AudioPlaybackStatus.error,
+        errorMessage: e.toString(),
+      ));
     }
   }
 
@@ -208,6 +402,7 @@ class AiAudioService {
     } catch (e) {
       debugPrint('[AiAudioService] Error stopping TTS: $e');
     } finally {
+      _completePendingSpeak();
       _updateState(const AudioPlaybackState(status: AudioPlaybackStatus.stopped));
     }
   }

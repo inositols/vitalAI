@@ -25,9 +25,10 @@ class ConversationWorkflowBloc extends Bloc<ConversationWorkflowEvent, Conversat
     ConversationUtteranceSubmitted event,
     Emitter<ConversationWorkflowState> emit,
   ) async {
-    final effectiveState = event.activePatient != null
-        ? state.copyWith(activePatient: event.activePatient)
-        : state;
+    final effectiveState = state.copyWith(
+      activePatient: event.activePatient,
+      chatHistory: event.chatHistory.isNotEmpty ? event.chatHistory : state.chatHistory,
+    );
 
     final nextState = await orchestrator.handleUserUtterance(
       event.utterance,
@@ -41,9 +42,10 @@ class ConversationWorkflowBloc extends Bloc<ConversationWorkflowEvent, Conversat
     ConversationOptionSelected event,
     Emitter<ConversationWorkflowState> emit,
   ) async {
-    final effectiveState = event.activePatient != null
-        ? state.copyWith(activePatient: event.activePatient)
-        : state;
+    final effectiveState = state.copyWith(
+      activePatient: event.activePatient,
+      chatHistory: event.chatHistory.isNotEmpty ? event.chatHistory : state.chatHistory,
+    );
 
     final nextState = await orchestrator.handleOptionSelection(
       event.field,
