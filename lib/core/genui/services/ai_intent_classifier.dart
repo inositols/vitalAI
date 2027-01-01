@@ -60,19 +60,28 @@ class AiIntentClassifier {
     }
 
     // 2. Doctor Appointment Prep
-    if (lower.contains('doctor') ||
-        lower.contains('appointment') ||
+    if (lower.contains('appointment') ||
         lower.contains('consultation') ||
         lower.contains('physician report') ||
         lower.contains('prep for doctor') ||
+        lower.contains('questions should i ask my doctor') ||
+        lower.contains('questions to ask my doctor') ||
+        lower.contains('doctor visit') ||
         lower.contains('clinic visit')) {
       return AiIntent.doctorPrep;
     }
 
-    // 3. Comparison Queries
-    if (lower.contains('compare') ||
-        lower.contains('comparison') ||
-        lower.contains('vs') ||
+    // 3. Vitals Comparison Queries (avoid misclassifying "lisinopril vs losartan" drug comparisons)
+    final isVitalMetricCompare = lower.contains('week') ||
+        lower.contains('month') ||
+        lower.contains('blood pressure') ||
+        lower.contains('bp') ||
+        lower.contains('glucose') ||
+        lower.contains('pulse') ||
+        lower.contains('heart rate') ||
+        lower.contains('vitals');
+    if ((lower.contains('compare') && isVitalMetricCompare) ||
+        (lower.contains('comparison') && isVitalMetricCompare) ||
         lower.contains('this week vs last week') ||
         lower.contains('difference between my')) {
       return AiIntent.vitalsComparison;
@@ -112,20 +121,35 @@ class AiIntentClassifier {
       return AiIntent.actionNavigation;
     }
 
-    // 7. Medications & Pharmacology
+    // 7. Medications, Pharmacology & Pharmaceutical Calculations
     if (lower.contains('medication') ||
         lower.contains('prescription') ||
         lower.contains('pill') ||
         lower.contains('dosage') ||
         lower.contains('side effect') ||
+        lower.contains('contraindicat') ||
+        lower.contains('interaction') ||
+        lower.contains('mechanism of action') ||
+        lower.contains('mg/kg') ||
+        lower.contains('cockcroft') ||
+        lower.contains('creatinine clearance') ||
         lower.contains('ibuprofen') ||
+        lower.contains('naproxen') ||
         lower.contains('paracetamol') ||
+        lower.contains('acetaminophen') ||
         lower.contains('tylenol') ||
         lower.contains('aspirin') ||
         lower.contains('metformin') ||
         lower.contains('lisinopril') ||
+        lower.contains('losartan') ||
+        lower.contains('warfarin') ||
+        lower.contains('apixaban') ||
+        lower.contains('rivaroxaban') ||
+        lower.contains('metoprolol') ||
+        lower.contains('carvedilol') ||
         lower.contains('atorvastatin') ||
         lower.contains('amlodipine') ||
+        lower.contains('furosemide') ||
         lower.contains('amoxicillin')) {
       return AiIntent.medicationInfo;
     }

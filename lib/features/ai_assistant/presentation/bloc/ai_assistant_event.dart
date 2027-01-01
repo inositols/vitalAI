@@ -83,3 +83,16 @@ class AiAssistantSyncPending extends AiAssistantEvent {
   @override
   List<Object?> get props => [];
 }
+
+class AiAssistantAnswerFollowUp extends AiAssistantEvent {
+  final String questionId;
+  final dynamic answer;
+
+  const AiAssistantAnswerFollowUp({
+    required this.questionId,
+    required this.answer,
+  });
+
+  @override
+  List<Object?> get props => [questionId, answer];
+}

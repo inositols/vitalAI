@@ -17,8 +17,7 @@ class DbService {
   SharedPreferences? _prefs;
   String? Function()? _currentUserIdProvider;
 
-  DbService(this.secureStorage, {String? Function()? currentUserIdProvider})
-      : _currentUserIdProvider = currentUserIdProvider;
+  DbService(this.secureStorage, {this._currentUserIdProvider});
 
   /// Custom provider to supply current user ID for scoping data per user.
   void setUserIdProvider(String? Function()? provider) {

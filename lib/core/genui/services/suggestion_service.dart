@@ -136,26 +136,38 @@ class SuggestionService {
       return _limitAndFilter(candidates, previousSuggestions);
     }
 
-    // 6. Situation: Patient selected
+    // 6. Situation: Patient selected -> clinician-focused CDS actions
     if (patientId != null && intent != 'create_patient') {
       candidates.addAll([
+        GenUiAction(
+          id: 'assess_patient_acuity',
+          type: GenUiActionType.askQuestion,
+          label: 'Assess clinical acuity & risk',
+          payload: {'patientId': patientId, 'patientName': patientName},
+        ),
+        GenUiAction(
+          id: 'check_med_safety',
+          type: GenUiActionType.askQuestion,
+          label: 'Check medication & allergy safety',
+          payload: {'patientId': patientId, 'patientName': patientName},
+        ),
         GenUiAction(
           id: 'view_patient_history',
           type: GenUiActionType.viewVitalHistory,
           label: 'View complete history',
-          payload: {'patientId': patientId},
+          payload: {'patientId': patientId, 'patientName': patientName},
         ),
         GenUiAction(
           id: 'record_patient_vitals',
           type: GenUiActionType.recordVitals,
           label: 'Record new vitals',
-          payload: {'patientId': patientId},
+          payload: {'patientId': patientId, 'patientName': patientName},
         ),
         GenUiAction(
           id: 'summarize_patient',
           type: GenUiActionType.generateSummary,
           label: 'Summarise patient history',
-          payload: {'patientId': patientId},
+          payload: {'patientId': patientId, 'patientName': patientName},
         ),
       ]);
       return _limitAndFilter(candidates, previousSuggestions);
@@ -184,9 +196,9 @@ class SuggestionService {
         label: 'Add a new patient',
       ),
       const GenUiAction(
-        id: 'default_view_trends',
-        type: GenUiActionType.viewTrends,
-        label: 'View recent vitals trends',
+        id: 'default_compare_guidelines',
+        type: GenUiActionType.askQuestion,
+        label: 'Compare ACC/AHA vs NICE guidelines',
       ),
     ]);
 
@@ -194,11 +206,15 @@ class SuggestionService {
   }
 
   List<GenUiAction> _limitAndFilter(List<GenUiAction> candidates, List<String> previousLabels) {
-    // Show maximum 3-4 primary suggestions and avoid repeating identical actions consecutively
+    final previousLower = previousLabels.map((e) => e.toLowerCase().trim()).toSet();
     final filtered = <GenUiAction>[];
     for (final c in candidates) {
+      if (previousLower.contains(c.label.toLowerCase().trim())) continue;
       if (filtered.length >= 4) break;
       filtered.add(c);
+    }
+    if (filtered.isEmpty) {
+      return candidates.take(4).toList();
     }
     return filtered;
   }

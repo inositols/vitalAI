@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../../../ai_assistant/data/models/chat_message.dart';
 import '../../../../core/theme/design_tokens.dart';
 import '../../../../core/widgets/voice_vitals_top_bar.dart';
 import '../../../../core/services/ai_audio_service.dart';
-import '../../../../core/services/clinical_function_router.dart';
+import '../../../../core/clinical/models/clinical_response_block.dart';
+import '../../../../core/clinical/services/clinical_decision_service.dart';
+import '../../../../core/clinical/widgets/clinical_warning_banner.dart';
 import '../../../../core/di/injection.dart';
+import '../../../auth/domain/repositories/auth_repository.dart';
 import '../../../patients/presentation/bloc/patient_bloc.dart';
 import '../../../patients/presentation/bloc/patient_event.dart';
 import '../../../patients/presentation/bloc/patient_state.dart';
@@ -31,8 +36,11 @@ import '../../../../core/conversation/models/conversation_workflow_state.dart';
 import '../../../../core/conversation/models/workflow_status.dart';
 import '../../../../core/conversation/widgets/adaptive_genui_follow_up_card.dart';
 import '../../../vitals/data/models/vital_record.dart';
+import '../../../vitals/domain/repositories/vitals_repository.dart';
 import '../../../../core/genui/models/genui_action.dart';
 import '../../../../core/genui/models/genui_component.dart';
+import '../../../../core/genui/models/genui_component_model.dart' show GenUiValidRoutes;
+import '../../../../core/genui/genui_renderer.dart';
 import '../../../../core/genui/components/suggestion_card.dart';
 import '../../../../core/genui/services/suggestion_service.dart';
 import '../../../settings/presentation/bloc/settings_bloc.dart';
@@ -68,6 +76,7 @@ class _AssistantPageState extends State<AssistantPage>
   stt.SpeechToText? _speech;
   bool _speechAvailable = false;
   String _currentTranscript = '';
+  String? _voiceErrorMessage;
   Timer? _silenceTimer;
 
   // Conversational state per patient
@@ -132,6 +141,18 @@ class _AssistantPageState extends State<AssistantPage>
       _handleWorkflowStateChange,
     );
     _initSpeech();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final initialPatient = _getActivePatient();
+      if (initialPatient != null) {
+        _workflowBloc.add(
+          ConversationPatientSelected(
+            initialPatient,
+            existingPatients: _getExistingPatients(),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _initSpeech() async {
@@ -141,13 +162,19 @@ class _AssistantPageState extends State<AssistantPage>
         onStatus: (status) {
           if (status == 'done' || status == 'notListening') {
             if (_uiState == AssistantUiState.listening &&
-                _currentTranscript.isNotEmpty) {
-              _processTranscript(_currentTranscript);
+                _currentTranscript.trim().isNotEmpty) {
+              _stopVoiceListening();
             }
           }
         },
         onError: (err) {
-          debugPrint('Speech engine notification: $err');
+          debugPrint('Speech engine error: $err');
+          if (mounted) {
+            setState(() {
+              _voiceErrorMessage =
+                  'Speech recognition error (${err.errorMsg}). Check your microphone permission or edit/type your query below.';
+            });
+          }
         },
       );
       if (mounted) {
@@ -157,7 +184,11 @@ class _AssistantPageState extends State<AssistantPage>
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _speechAvailable = false);
+        setState(() {
+          _speechAvailable = false;
+          _voiceErrorMessage =
+              'Speech recognition could not be initialized on this device. Please type your request or check microphone permissions.';
+        });
       }
     }
   }
@@ -288,7 +319,7 @@ class _AssistantPageState extends State<AssistantPage>
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: patients.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      separatorBuilder: (_, _) => const Divider(height: 1),
                       itemBuilder: (ctx, index) {
                         final p = patients[index];
                         final isSelected = activePatient?.id == p.id;
@@ -314,7 +345,7 @@ class _AssistantPageState extends State<AssistantPage>
                             ),
                           ),
                           subtitle: Text(
-                            'Age: ${p.age} • ${p.gender ?? "Unknown"} • ID: #${p.id}',
+                            'Age: ${p.age} • ${p.gender} • ID: #${p.id}',
                             style: TextStyle(
                               fontSize: 12,
                               color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
@@ -325,6 +356,7 @@ class _AssistantPageState extends State<AssistantPage>
                               : null,
                           onTap: () {
                             context.read<PatientBloc>().add(PatientSelected(p));
+                            _workflowBloc.add(ConversationPatientSelected(p, existingPatients: patients));
                             Navigator.pop(sheetContext);
                             setState(() {});
                           },
@@ -369,14 +401,21 @@ class _AssistantPageState extends State<AssistantPage>
     _silenceTimer?.cancel();
     setState(() {
       _currentTranscript = '';
+      _voiceErrorMessage = null;
       _uiState = AssistantUiState.listening;
     });
 
     if (!_speechAvailable) {
-      // Simulate real-time voice speech for desktop/emulator or when mic uninitialized
-      _simulateVoiceTyping(
-        "Add a new patient called Chika Okafor. She is 28 years old. She came in complaining of a headache that has lasted two days. Her blood pressure is 118 over 76 and her temperature is 37.2 degrees.",
-      );
+      await _initSpeech();
+    }
+
+    if (!_speechAvailable || _speech == null) {
+      if (mounted) {
+        setState(() {
+          _voiceErrorMessage =
+              'Microphone speech recognition is unavailable or permission was denied. Check microphone permission or type your question in chat.';
+        });
+      }
       return;
     }
 
@@ -388,7 +427,7 @@ class _AssistantPageState extends State<AssistantPage>
             _currentTranscript = result.recognizedWords;
           });
 
-          // 1. If final result emitted by speech engine, immediately auto-execute
+          // 1. If final result emitted by speech engine, stop cleanly
           if (result.finalResult) {
             _stopVoiceListening();
             return;
@@ -405,35 +444,17 @@ class _AssistantPageState extends State<AssistantPage>
           });
         },
         listenOptions: stt.SpeechListenOptions(
-          listenMode: stt.ListenMode.confirmation,
+          listenMode: stt.ListenMode.dictation,
           partialResults: true,
         ),
       );
     } catch (e) {
-      // Graceful fallback to voice simulation
-      _simulateVoiceTyping(
-        "Add a new patient called Chika Okafor. She is 28 years old. She came in complaining of a headache that has lasted two days. Her blood pressure is 118 over 76 and her temperature is 37.2 degrees.",
-      );
-    }
-  }
-
-  void _simulateVoiceTyping(String sample) async {
-    final words = sample.split(' ');
-    String buffer = '';
-    for (int i = 0; i < words.length; i++) {
-      if (_uiState != AssistantUiState.listening) return;
-      await Future.delayed(const Duration(milliseconds: 180));
-      if (!mounted || _uiState != AssistantUiState.listening) return;
-      buffer = words.sublist(0, i + 1).join(' ');
-      setState(() {
-        _currentTranscript = buffer;
-      });
-    }
-
-    // Auto-advance to execution after voice simulation finishes typing
-    await Future.delayed(const Duration(milliseconds: 400));
-    if (mounted && _uiState == AssistantUiState.listening) {
-      _stopVoiceListening();
+      if (mounted) {
+        setState(() {
+          _voiceErrorMessage =
+              'Could not start voice capture ($e). Please verify microphone permission or edit below.';
+        });
+      }
     }
   }
 
@@ -446,10 +467,36 @@ class _AssistantPageState extends State<AssistantPage>
     if (_currentTranscript.trim().isNotEmpty) {
       final transcript = _currentTranscript.trim();
       _currentTranscript = '';
+      _voiceErrorMessage = null;
       _processTranscript(transcript);
     } else {
-      setState(() => _uiState = AssistantUiState.idle);
+      setState(() {
+        _voiceErrorMessage = null;
+        _uiState = _messages.isNotEmpty
+            ? AssistantUiState.responding
+            : AssistantUiState.idle;
+      });
     }
+  }
+
+  void _reviewTranscriptInInput() {
+    _silenceTimer?.cancel();
+    try {
+      _speech?.stop();
+    } catch (_) {}
+
+    final transcript = _currentTranscript.trim();
+    if (transcript.isNotEmpty) {
+      _textController.text = transcript;
+      _textController.selection = TextSelection.collapsed(offset: transcript.length);
+    }
+    setState(() {
+      _currentTranscript = '';
+      _voiceErrorMessage = null;
+      _uiState = _messages.isNotEmpty
+          ? AssistantUiState.responding
+          : AssistantUiState.idle;
+    });
   }
 
   void _cancelVoiceListening() {
@@ -459,8 +506,37 @@ class _AssistantPageState extends State<AssistantPage>
     } catch (_) {}
     setState(() {
       _currentTranscript = '';
-      _uiState = AssistantUiState.idle;
+      _voiceErrorMessage = null;
+      _uiState = _messages.isNotEmpty
+          ? AssistantUiState.responding
+          : AssistantUiState.idle;
     });
+  }
+
+  List<ChatMessage> _buildChatHistoryForBloc({required int excludeTrailing}) {
+    final activePatientId = _getActivePatient()?.id;
+    final convId = activePatientId != null ? 'patient_$activePatientId' : 'general';
+    final end = _messages.length - excludeTrailing;
+    if (end <= 0) return const [];
+
+    final history = <ChatMessage>[];
+    for (int i = 0; i < end; i++) {
+      final raw = _messages[i];
+      final text = (raw['text'] ?? '').toString().trim();
+      if (text.isEmpty) continue;
+      final sender = raw['sender'] == 'user' ? 'user' : 'ai';
+      history.add(
+        ChatMessage(
+          id: 'hist_${convId}_$i',
+          conversationId: convId,
+          sender: sender,
+          content: text,
+          timestamp: DateTime.now(),
+          status: 'synced',
+        ),
+      );
+    }
+    return history;
   }
 
   void _processTranscript(String prompt) async {
@@ -483,12 +559,123 @@ class _AssistantPageState extends State<AssistantPage>
     _scrollToBottom();
 
     final existingPatients = _getExistingPatients();
+    final activePatient = _getActivePatient();
+    final chatHistory = _buildChatHistoryForBloc(excludeTrailing: 1);
     _workflowBloc.add(
       ConversationUtteranceSubmitted(
         trimmed,
         existingPatients: existingPatients,
+        activePatient: activePatient,
+        chatHistory: chatHistory,
       ),
     );
+  }
+
+  void _handleFollowUpAnswered(String questionId, dynamic answer) {
+    setState(() {
+      _messages.add({
+        'sender': 'user',
+        'text': '$answer',
+      });
+      _uiState = AssistantUiState.processing;
+    });
+    _scrollToBottom();
+
+    final patients = _getExistingPatients();
+    final activePatient = _getActivePatient();
+    final chatHistory = _buildChatHistoryForBloc(excludeTrailing: 1);
+    _workflowBloc.add(
+      ConversationOptionSelected(
+        questionId,
+        answer,
+        existingPatients: patients,
+        activePatient: activePatient,
+        chatHistory: chatHistory,
+      ),
+    );
+  }
+
+  void _handleClinicalCardConfirmed(String cardId, Map<String, dynamic> fields) async {
+    final patient = _getActivePatient();
+    final sys = fields['systolic'] as num?;
+    final dia = fields['diastolic'] as num?;
+    final pulse = (fields['pulseRate'] ?? fields['pulse']) as num?;
+    final temp = (fields['bodyTemperature'] ?? fields['temperature']) as num?;
+    final spo2 = (fields['oxygenSaturation'] ?? fields['spo2']) as num?;
+    final glucose = (fields['glucoseValue'] ?? fields['glucose']) as num?;
+    final weight = fields['weight'] as num?;
+
+    final hasCompleteBp = sys != null && dia != null;
+    final hasAnyVital = hasCompleteBp || pulse != null || temp != null || spo2 != null || glucose != null || weight != null;
+
+    if (!hasAnyVital || (sys != null) != (dia != null)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please provide complete blood pressure (systolic & diastolic) or at least one valid vital sign.')),
+        );
+      }
+      return;
+    }
+
+    if (patient == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select an active patient before saving vitals.')),
+        );
+      }
+      return;
+    }
+
+    try {
+      final record = VitalRecord()
+        ..patientId = patient.id
+        ..systolic = sys?.toDouble()
+        ..diastolic = dia?.toDouble()
+        ..pulseRate = pulse?.toDouble()
+        ..bodyTemperature = temp?.toDouble()
+        ..oxygenSaturation = spo2?.toDouble()
+        ..glucoseValue = glucose?.toDouble()
+        ..weight = weight?.toDouble()
+        ..dateTime = DateTime.now()
+        ..updatedAt = DateTime.now();
+
+      await locator<VitalsRepository>().saveVitalRecord(record);
+
+      final summaryParts = <String>[
+        if (hasCompleteBp) 'BP ${sys.toInt()}/${dia.toInt()} mmHg',
+        if (pulse != null) 'HR ${pulse.toInt()} bpm',
+        if (temp != null) 'Temp ${temp.toStringAsFixed(1)} °C',
+        if (spo2 != null) 'SpO₂ ${spo2.toInt()}%',
+        if (glucose != null) 'Glucose ${glucose.toStringAsFixed(0)} mg/dL',
+        if (weight != null) 'Weight ${weight.toStringAsFixed(1)} kg',
+      ];
+
+      setState(() {
+        _messages.add({
+          'sender': 'ai',
+          'text': '✅ Confirmed and recorded ${summaryParts.join(', ')} for ${patient.name}.',
+          'timestamp': DateTime.now(),
+        });
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save vitals: $e')),
+        );
+      }
+    }
+  }
+
+  void _handleClinicalCardCancelled(String cardId) {
+    setState(() {
+      _messages.add({
+        'sender': 'ai',
+        'text': 'Measurement review cancelled. No records were written to the database.',
+        'timestamp': DateTime.now(),
+      });
+    });
+    _scrollToBottom();
   }
 
   void _handleWorkflowStateChange(ConversationWorkflowState state) {
@@ -575,101 +762,151 @@ class _AssistantPageState extends State<AssistantPage>
 
         case ConversationIntent.recordVitals:
           final vitals = state.executionResult as VitalRecord?;
-          final sys =
-              vitals?.systolic?.toInt() ??
-              (state.parameters['systolic'] as num?)?.toInt() ??
-              120;
-          final dia =
-              vitals?.diastolic?.toInt() ??
-              (state.parameters['diastolic'] as num?)?.toInt() ??
-              80;
-          final name =
-              state.activePatient?.name ??
-              state.parameters['patientName'] ??
+          final assessment = state.executionMetadata['assessment'] as ClinicalAssessment?;
+          final sys = vitals?.systolic?.toInt() ??
+              (state.parameters['systolic'] as num?)?.toInt();
+          final dia = vitals?.diastolic?.toInt() ??
+              (state.parameters['diastolic'] as num?)?.toInt();
+          final name = state.activePatient?.name ??
+              state.parameters['patientName']?.toString() ??
               'patient';
-          responseText =
-              "Blood pressure reading ($sys/$dia mmHg) recorded successfully for $name.";
-          resultWidget = _buildGenUiVitalSummary();
+          responseText = state.executionSummary ??
+              (sys != null && dia != null
+                  ? "Blood pressure reading ($sys/$dia mmHg) recorded for $name."
+                  : "Vital measurements recorded for $name.");
+          resultWidget = _buildGenUiVitalSummary(
+            patient: state.activePatient,
+            latestRecord: vitals,
+            assessment: assessment,
+          );
           break;
 
         case ConversationIntent.createPatient:
           final p = state.executionResult as PatientModel?;
           final name = p?.name ?? state.parameters['name'] ?? 'new patient';
-          responseText = "Patient $name has been registered successfully.";
+          final assessment = state.executionMetadata['assessment'] as ClinicalAssessment?;
+          final initialRec = state.executionMetadata['latestRecord'] as VitalRecord?;
+          responseText = state.executionSummary ??
+              "Patient $name has been registered successfully.";
           if (p != null) {
             try {
               context.read<PatientBloc>().add(PatientSelected(p));
             } catch (_) {}
           }
-          resultWidget = _buildGenUiPatientList();
+          resultWidget = (p != null && (p.medicalConditions.isNotEmpty || p.medications.isNotEmpty || p.allergies.isNotEmpty || initialRec != null))
+              ? _buildGenUiVitalSummary(
+                  patient: p,
+                  latestRecord: initialRec,
+                  assessment: assessment,
+                )
+              : _buildGenUiPatientList();
+          break;
+
+        case ConversationIntent.updatePatientInfo:
+          final p = state.executionResult as PatientModel?;
+          final assessment = state.executionMetadata['assessment'] as ClinicalAssessment?;
+          final latestRec = state.executionMetadata['latestRecord'] as VitalRecord?;
+          responseText = state.executionSummary ?? "Patient record updated successfully.";
+          if (p != null) {
+            try {
+              context.read<PatientBloc>().add(PatientSelected(p));
+            } catch (_) {}
+            resultWidget = _buildGenUiVitalSummary(
+              patient: p,
+              latestRecord: latestRec,
+              assessment: assessment,
+            );
+          }
           break;
 
         case ConversationIntent.draftClinicalNote:
-          final name =
-              state.activePatient?.name ??
-              state.parameters['patientName'] ??
+          final name = state.activePatient?.name ??
+              state.parameters['patientName']?.toString() ??
               'patient';
-          responseText =
+          final soapDraft = state.executionMetadata['soapDraft'] as String?;
+          responseText = state.executionSummary ??
               "Clinical note has been saved to $name's medical record.";
-          resultWidget = _buildGenUiNoteDraft();
+          resultWidget = _buildGenUiNoteDraft(
+            patient: state.activePatient,
+            initialNoteText: soapDraft,
+          );
           break;
 
         case ConversationIntent.manageAppointments:
-          final name =
-              state.activePatient?.name ??
-              state.parameters['patientName'] ??
+          final name = state.activePatient?.name ??
+              state.parameters['patientName']?.toString() ??
               'patient';
-          responseText = "Follow-up appointment for $name has been scheduled.";
+          responseText = state.executionSummary ??
+              "Follow-up appointment for $name has been scheduled.";
           break;
 
         case ConversationIntent.compareVitals:
           final name = state.activePatient?.name ??
-              state.parameters['patientName'] ??
+              state.parameters['patientName']?.toString() ??
               'the patient';
-          responseText =
-              "Here's $name's blood pressure trend for the last 7 days, compared to the previous 7 days.";
+          final comparison = state.executionMetadata['comparison'] as VitalComparisonSummary?;
+          final assessment = state.executionMetadata['assessment'] as ClinicalAssessment?;
+          responseText = state.executionSummary ??
+              (comparison != null && comparison.hasEnoughData
+                  ? "Blood pressure trend comparison for $name:"
+                  : "Insufficient blood pressure history recorded for $name to compare trend windows.");
           resultWidget = ClinicalComparisonChartCard(
             patientName: name,
-            latestReading: '118/76 mmHg',
-            latestTimestamp: 'Apr 26, 2025 • 09:41 AM',
+            latestReading: comparison?.latestReadingText ?? 'No readings recorded',
+            latestTimestamp: comparison?.latestTimestampText ?? 'No data',
+            currentWeekSystolic: comparison?.currentWindowSystolic ?? const [],
+            previousWeekSystolic: comparison?.previousWindowSystolic ?? const [],
+            dayLabels: comparison?.dayLabels ?? const [],
+            clinicalStatusLabel: assessment?.acuityLevel.label,
+            systolicDelta: comparison?.systolicDelta,
+            hasEnoughData: comparison?.hasEnoughData ?? false,
           );
           break;
 
         case ConversationIntent.queryPatientHistory:
           final name = state.activePatient?.name ??
-              state.parameters['patientName'] ??
+              state.parameters['patientName']?.toString() ??
               'the patient';
-          responseText = "Here is the clinical history summary for $name:";
-          resultWidget = _buildGenUiRecentActivity();
+          final assessment = state.executionMetadata['assessment'] as ClinicalAssessment?;
+          final latestRec = state.executionMetadata['latestRecord'] as VitalRecord?;
+          responseText = state.executionSummary ??
+              "Clinical history summary for $name:";
+          resultWidget = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (state.activePatient != null)
+                _buildGenUiVitalSummary(
+                  patient: state.activePatient,
+                  latestRecord: latestRec,
+                  assessment: assessment,
+                ),
+              const SizedBox(height: 8),
+              _buildGenUiRecentActivity(),
+            ],
+          );
           break;
 
         case ConversationIntent.openPatientDetails:
         case ConversationIntent.findPatient:
           final name = state.activePatient?.name ??
-              state.parameters['patientName'] ??
+              state.parameters['patientName']?.toString() ??
               'the patient';
           responseText = "Opening clinical profile and chart for $name:";
-          resultWidget = _buildGenUiPatientList();
+          resultWidget = state.activePatient != null
+              ? _buildGenUiVitalSummary(patient: state.activePatient)
+              : _buildGenUiPatientList();
           break;
 
         case ConversationIntent.generalQuery:
           if (state.executionResult is List<PatientModel>) {
             final list = state.executionResult as List<PatientModel>;
-            responseText =
-                "Found ${list.length} patient${list.length == 1 ? '' : 's'} with high blood pressure:";
-            resultWidget = _buildGenUiPatientList();
+            responseText = state.executionSummary ??
+                "Found ${list.length} patient${list.length == 1 ? '' : 's'} matching clinical criteria:";
+            resultWidget = _buildGenUiPatientList(filteredPatients: list);
           } else if (state.executionResult is String) {
             responseText = state.executionResult as String;
           } else {
             responseText = "I'm ready to assist with your clinical workflow.";
-          }
-          break;
-
-        default:
-          if (state.executionResult is String) {
-            responseText = state.executionResult as String;
-          } else {
-            responseText = "Operation completed successfully.";
           }
           break;
       }
@@ -679,6 +916,11 @@ class _AssistantPageState extends State<AssistantPage>
         context.read<PatientBloc>().add(PatientListRequested());
       } catch (_) {}
 
+      final previousLabels = _messages
+          .where((m) => m['suggestions'] is List<GenUiAction>)
+          .expand((m) => (m['suggestions'] as List<GenUiAction>).map((a) => a.label))
+          .toList();
+
       final suggestions = locator<SuggestionService>().resolveSuggestions(
         intent: state.intent.name,
         workflowStatus: state.status.name,
@@ -686,6 +928,7 @@ class _AssistantPageState extends State<AssistantPage>
         patientName: state.activePatient?.name,
         hasCompletedAction: true,
         hasAiConsent: _hasAiConsent(),
+        previousSuggestions: previousLabels,
       );
 
       setState(() {
@@ -1031,65 +1274,6 @@ class _AssistantPageState extends State<AssistantPage>
     });
   }
 
-  // ignore: unused_element
-  void _addAssistantResponse(String userPrompt, ClinicalIntent intent) {
-    String responseText = '';
-    Widget? genUiWidget;
-
-    switch (intent) {
-      case ClinicalIntent.compareVitalReadings:
-        responseText =
-            "Here's Chika's blood pressure trend for the last 7 days, compared to the previous 7 days.";
-        genUiWidget = const ClinicalComparisonChartCard(
-          patientName: 'Chika Okafor',
-          latestReading: '118/76 mmHg',
-          latestTimestamp: 'Apr 26, 2025 • 09:41 AM',
-        );
-        break;
-
-      case ClinicalIntent.listPatients:
-        responseText =
-            "Here are your patients matching your follow-up criteria:";
-        genUiWidget = _buildGenUiPatientList();
-        break;
-
-      case ClinicalIntent.getPatientVitals:
-        responseText = "Opening Chika Okafor's latest recorded vital signs:";
-        genUiWidget = _buildGenUiVitalSummary();
-        break;
-
-      case ClinicalIntent.draftClinicalNote:
-        responseText =
-            "I've drafted a clinical visit note for your encounter with Chika Okafor. You can review and edit below:";
-        genUiWidget = _buildGenUiNoteDraft();
-        break;
-
-      case ClinicalIntent.getRecentActivity:
-        responseText = "Here is your recent clinical activity summary:";
-        genUiWidget = _buildGenUiRecentActivity();
-        break;
-
-      default:
-        responseText =
-            "I can assist you with reviewing patient charts, comparing vital signs over time, drafting clinical encounter notes, and recording new measurements.";
-        break;
-    }
-
-    setState(() {
-      _messages.add({'sender': 'user', 'text': userPrompt});
-      _messages.add({
-        'sender': 'ai',
-        'text': responseText,
-        'widget': genUiWidget,
-      });
-      _uiState = AssistantUiState.responding;
-    });
-
-    _speakText(responseText);
-
-    _scrollToBottom();
-  }
-
   void _speakText(String text) async {
     try {
       final audioService = locator<AiAudioService>();
@@ -1120,17 +1304,20 @@ class _AssistantPageState extends State<AssistantPage>
     if (_uiState == AssistantUiState.listening) {
       return VoiceListeningView(
         transcript: _currentTranscript,
-        isListening: true,
+        isListening: _voiceErrorMessage == null,
+        errorMessage: _voiceErrorMessage,
         onStop: _stopVoiceListening,
         onCancel: _cancelVoiceListening,
+        onReviewInInput: _reviewTranscriptInInput,
+        onRetryListening: _startVoiceListening,
         onTranscriptChanged: (newText) {
           setState(() => _currentTranscript = newText);
         },
       );
     }
 
-    // 2. Processing State
-    if (_uiState == AssistantUiState.processing) {
+    // 2. Initial empty Processing State
+    if (_uiState == AssistantUiState.processing && _messages.isEmpty) {
       return Scaffold(
         backgroundColor: isDark
             ? AppColors.darkBackground
@@ -1171,8 +1358,9 @@ class _AssistantPageState extends State<AssistantPage>
       );
     }
 
-    // 3. Conversational GenUI Mode (Responding / Chat / Completed / Awaiting Interaction)
+    // 3. Conversational GenUI Mode (Responding / Processing Mid-Chat / Completed / Awaiting Interaction)
     if (_uiState == AssistantUiState.responding ||
+        _uiState == AssistantUiState.processing ||
         _uiState == AssistantUiState.completed ||
         _uiState == AssistantUiState.awaitingInteraction) {
       return Scaffold(
@@ -1219,8 +1407,33 @@ class _AssistantPageState extends State<AssistantPage>
                   horizontal: 16,
                   vertical: 12,
                 ),
-                itemCount: _messages.length,
+                itemCount: _messages.length + (_uiState == AssistantUiState.processing ? 1 : 0),
                 itemBuilder: (ctx, idx) {
+                  if (idx == _messages.length) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.primary,
+                              backgroundColor: AppColors.primary.withValues(alpha: 0.15),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Reviewing clinical evidence...',
+                            style: AppTypography.bodySmall(
+                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   final msg = _messages[idx];
                   final isUser = msg['sender'] == 'user';
                   final widgetComponent = msg['widget'] as Widget?;
@@ -1259,25 +1472,54 @@ class _AssistantPageState extends State<AssistantPage>
                             width: 28,
                             height: 28,
                             margin: const EdgeInsets.only(top: 2),
-                            decoration: const BoxDecoration(
-                              color: AppColors.primary,
+                            decoration: BoxDecoration(
                               shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.subtleTealBorder,
+                                width: 1.0,
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.favorite,
-                              color: Colors.white,
-                              size: 14,
+                            child: ClipOval(
+                              child: Image.asset(
+                                'assets/images/vitalai_logo.png',
+                                width: 28,
+                                height: 28,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) => Container(
+                                  color: AppColors.primary,
+                                  child: const Icon(
+                                    Icons.smart_toy_rounded,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              msg['text'] as String,
-                              style: AppTypography.bodyMedium(
+                            child: GenUiRenderer(
+                              content: msg['text'] as String,
+                              textStyle: AppTypography.bodyMedium(
                                 color: isDark
                                     ? Colors.white
                                     : AppColors.secondary,
                               ),
+                              onFollowUpAnswered: _handleFollowUpAnswered,
+                              onClinicalCardConfirmed: _handleClinicalCardConfirmed,
+                              onClinicalCardCancelled: _handleClinicalCardCancelled,
+                              onActionTriggered: (action, parameters) {
+                                final rawRoute = parameters?['route']?.toString() ?? action;
+                                if (GenUiValidRoutes.isSafeDestination(rawRoute)) {
+                                  context.push(GenUiValidRoutes.resolveRoute(rawRoute));
+                                } else if (action == 'log_vital') {
+                                  context.push('/add-vital');
+                                } else if (action == 'export_pdf') {
+                                  context.push('/history');
+                                }
+                              },
                             ),
                           ),
                         ],
@@ -1769,14 +2011,13 @@ class _AssistantPageState extends State<AssistantPage>
   }
 
   // GenUI Component 1: Patient List Results
-  Widget _buildGenUiPatientList() {
+  Widget _buildGenUiPatientList({List<PatientModel>? filteredPatients}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return BlocBuilder<PatientBloc, PatientState>(
       builder: (context, state) {
-        final patients = state is PatientLoadSuccess
-            ? state.patients
-            : <PatientModel>[];
+        final patients = filteredPatients ??
+            (state is PatientLoadSuccess ? state.patients : <PatientModel>[]);
         if (patients.isEmpty) return const SizedBox();
 
         return Container(
@@ -1792,13 +2033,13 @@ class _AssistantPageState extends State<AssistantPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Patients Requiring Review',
+                filteredPatients != null ? 'Clinical Review Cohort' : 'Patients Requiring Review',
                 style: AppTypography.titleSmall(
                   color: isDark ? Colors.white : AppColors.secondary,
                 ),
               ),
               const SizedBox(height: 10),
-              ...patients.take(3).map((p) {
+              ...patients.take(4).map((p) {
                 return InkWell(
                   onTap: () {
                     context.read<PatientBloc>().add(PatientSelected(p));
@@ -1843,8 +2084,10 @@ class _AssistantPageState extends State<AssistantPage>
                               ),
                               Text(
                                 p.medicalConditions.isNotEmpty
-                                    ? p.medicalConditions.first
-                                    : 'Routine Care',
+                                    ? p.medicalConditions.join(', ')
+                                    : 'Age ${p.age} • ${p.gender}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: AppTypography.bodySmall(
                                   color: AppColors.lightTextSecondary,
                                 ),
@@ -1869,84 +2112,254 @@ class _AssistantPageState extends State<AssistantPage>
     );
   }
 
-  // GenUI Component 2: Vital Summary Card
-  Widget _buildGenUiVitalSummary() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  // GenUI Component 2: Live Patient Telemetry & Clinical Decision Card
+  Widget _buildGenUiVitalSummary({
+    PatientModel? patient,
+    VitalRecord? latestRecord,
+    ClinicalAssessment? assessment,
+  }) {
+    final targetPatient = patient ?? _getActivePatient();
+    if (targetPatient == null) return const SizedBox.shrink();
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Chika Okafor (CV-10024)',
-                style: AppTypography.titleSmall(
-                  color: isDark ? Colors.white : AppColors.secondary,
+    return FutureBuilder<List<VitalRecord>>(
+      future: locator.isRegistered<VitalsRepository>()
+          ? locator<VitalsRepository>().getVitals(targetPatient.id)
+          : Future.value(latestRecord != null ? [latestRecord] : <VitalRecord>[]),
+      builder: (context, snapshot) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final records = List<VitalRecord>.from(snapshot.data ?? const [])
+          ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+        final resolvedLatest = latestRecord ?? (records.isNotEmpty ? records.last : null);
+        final resolvedAssessment = assessment ??
+            const ClinicalDecisionService().evaluatePatient(
+              patient: targetPatient,
+              latestRecord: resolvedLatest,
+              history: records,
+            );
+
+        final Color badgeBg;
+        final Color badgeFg;
+        switch (resolvedAssessment.acuityLevel) {
+          case ClinicalAcuityLevel.critical:
+          case ClinicalAcuityLevel.high:
+            badgeBg = AppColors.errorContainer;
+            badgeFg = AppColors.error;
+            break;
+          case ClinicalAcuityLevel.moderate:
+            badgeBg = const Color(0xFFFEF3C7);
+            badgeFg = const Color(0xFFB45309);
+            break;
+          case ClinicalAcuityLevel.low:
+            badgeBg = AppColors.successContainer;
+            badgeFg = AppColors.onSuccessContainer;
+            break;
+        }
+
+        final bpStr = (resolvedLatest?.systolic != null && resolvedLatest?.diastolic != null)
+            ? '${resolvedLatest!.systolic!.toInt()}/${resolvedLatest.diastolic!.toInt()}'
+            : '--/--';
+        final hrStr = resolvedLatest?.pulseRate != null
+            ? '${resolvedLatest!.pulseRate!.toInt()}'
+            : '--';
+        final tempStr = resolvedLatest?.bodyTemperature != null
+            ? resolvedLatest!.bodyTemperature!.toStringAsFixed(1)
+            : '--';
+        final spo2Str = resolvedLatest?.oxygenSaturation != null
+            ? '${resolvedLatest!.oxygenSaturation!.toInt()}'
+            : '--';
+
+        final idTag = targetPatient.remoteId.length > 8
+            ? '#${targetPatient.id}'
+            : targetPatient.remoteId;
+        final highAlerts = resolvedAssessment.alerts
+            .where((a) => a.severity == 'critical' || a.severity == 'high')
+            .toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (highAlerts.isNotEmpty)
+              ClinicalWarningBanner(
+                block: WarningBlock(
+                  severity: resolvedAssessment.hasCriticalAlert ? 'emergency' : 'warning',
+                  title: highAlerts.first.title,
+                  message: highAlerts.first.message,
+                  actionSteps: resolvedAssessment.clinicalNextSteps.take(2).toList(),
+                  isEmergency: resolvedAssessment.hasCriticalAlert,
+                  emergencyPhone: resolvedAssessment.hasCriticalAlert ? '911' : null,
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.successContainer,
-                  borderRadius: BorderRadius.circular(10),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurface : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
-                child: Text(
-                  'Normal',
-                  style: TextStyle(
-                    color: AppColors.onSuccessContainer,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${targetPatient.name} ($idTag)',
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.titleSmall(
+                            color: isDark ? Colors.white : AppColors.secondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${resolvedAssessment.acuityLevel.label} • NEWS2 ${resolvedAssessment.news2Score}',
+                          style: TextStyle(
+                            color: badgeFg,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildMetricPill('BP', '118/76', 'mmHg'),
-              _buildMetricPill('HR', '72', 'bpm'),
-              _buildMetricPill('Temp', '36.6', '°C'),
-              _buildMetricPill('SpO₂', '98', '%'),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.primary,
-                side: const BorderSide(color: AppColors.primary),
-              ),
-              onPressed: () {
-                final patientState = context.read<PatientBloc>().state;
-                if (patientState is PatientLoadSuccess &&
-                    patientState.patients.isNotEmpty) {
-                  final chika = patientState.patients.first;
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PatientDetailsPage(patient: chika),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _buildMetricPill('BP', bpStr, 'mmHg'),
+                      _buildMetricPill('HR', hrStr, 'bpm'),
+                      _buildMetricPill('Temp', tempStr, '°C'),
+                      _buildMetricPill('SpO₂', spo2Str, '%'),
+                      if (resolvedLatest?.glucoseValue != null)
+                        _buildMetricPill(
+                          'Glucose',
+                          resolvedLatest!.glucoseValue!.toStringAsFixed(0),
+                          'mg/dL',
+                        ),
+                    ],
+                  ),
+                  if (targetPatient.medicalConditions.isNotEmpty ||
+                      targetPatient.medications.isNotEmpty ||
+                      targetPatient.allergies.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkContainer : const Color(0xFFF0FDF4),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (targetPatient.medicalConditions.isNotEmpty)
+                            Text(
+                              'Conditions: ${targetPatient.medicalConditions.join(', ')}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : AppColors.secondary,
+                              ),
+                            ),
+                          if (targetPatient.medications.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Medications: ${targetPatient.medications.join(', ')}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isDark ? Colors.white70 : AppColors.secondaryDark,
+                              ),
+                            ),
+                          ],
+                          if (targetPatient.allergies.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Allergies: ${targetPatient.allergies.join(', ')}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.error,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
-                  );
-                }
-              },
-              child: const Text('Open Patient Record'),
+                  ],
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColors.darkContainer : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Target: ${resolvedAssessment.bpTarget.formattedTarget} (${resolvedAssessment.bpTarget.guidelineSource})',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white70 : AppColors.secondary,
+                          ),
+                        ),
+                        if (resolvedAssessment.hemodynamics.hasAny) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              if (resolvedAssessment.hemodynamics.meanArterialPressure != null)
+                                'MAP ${resolvedAssessment.hemodynamics.meanArterialPressure!.toStringAsFixed(0)} mmHg',
+                              if (resolvedAssessment.hemodynamics.pulsePressure != null)
+                                'PP ${resolvedAssessment.hemodynamics.pulsePressure!.toStringAsFixed(0)} mmHg',
+                              if (resolvedAssessment.hemodynamics.shockIndex != null)
+                                'SI ${resolvedAssessment.hemodynamics.shockIndex!.toStringAsFixed(2)}',
+                            ].join(' • '),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        side: const BorderSide(color: AppColors.primary),
+                      ),
+                      onPressed: () {
+                        context.read<PatientBloc>().add(PatientSelected(targetPatient));
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PatientDetailsPage(patient: targetPatient),
+                          ),
+                        );
+                      },
+                      child: const Text('Open Patient Record'),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -1974,13 +2387,35 @@ class _AssistantPageState extends State<AssistantPage>
     );
   }
 
-  // GenUI Component 3: Clinical Note Draft Form
-  Widget _buildGenUiNoteDraft() {
+  // GenUI Component 3: Real Patient-Scoped Clinical SOAP Note Draft
+  Widget _buildGenUiNoteDraft({
+    PatientModel? patient,
+    String? initialNoteText,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final noteController = TextEditingController(
-      text:
-          'Encounter Note:\nSubjective: Patient reports feeling well, adhering to low-sodium diet.\nObjective: Blood pressure sitting 118/76 mmHg, HR 72 bpm, SpO2 98%.\nAssessment: Well-controlled Stage 1 Essential Hypertension.\nPlan: Continue Amlodipine 5mg daily. Follow-up visit in 3 months.',
-    );
+    final targetPatient = patient ?? _getActivePatient();
+    final patientName = targetPatient?.name ?? 'Active Patient';
+    final patientId = targetPatient?.id ?? 0;
+
+    final defaultSoap = initialNoteText ??
+        (targetPatient != null
+            ? const ClinicalDecisionService().buildSoapNote(
+                patientName: targetPatient.name,
+                age: targetPatient.age,
+                gender: targetPatient.gender,
+                conditions: targetPatient.medicalConditions,
+                medications: targetPatient.medications,
+                allergies: targetPatient.allergies,
+                medicalNotes: targetPatient.notes ?? '',
+              )
+            : 'SOAP Encounter Note:\nSubjective: \nObjective: \nAssessment: \nPlan: ');
+
+    final noteController = TextEditingController(text: defaultSoap);
+    final providerName = locator.isRegistered<AuthRepository>()
+        ? (locator<AuthRepository>().currentUser?.displayName ??
+            locator<AuthRepository>().currentUser?.email ??
+            'Attending Clinician')
+        : 'Attending Clinician';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -2002,10 +2437,13 @@ class _AssistantPageState extends State<AssistantPage>
                 size: 20,
               ),
               const SizedBox(width: 8),
-              Text(
-                'Clinical Visit Note Draft',
-                style: AppTypography.titleSmall(
-                  color: isDark ? Colors.white : AppColors.secondary,
+              Expanded(
+                child: Text(
+                  'Clinical SOAP Draft — $patientName',
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleSmall(
+                    color: isDark ? Colors.white : AppColors.secondary,
+                  ),
                 ),
               ),
             ],
@@ -2013,7 +2451,7 @@ class _AssistantPageState extends State<AssistantPage>
           const SizedBox(height: 10),
           TextField(
             controller: noteController,
-            maxLines: 5,
+            maxLines: 6,
             style: const TextStyle(fontSize: 13, height: 1.4),
             decoration: InputDecoration(
               filled: true,
@@ -2041,40 +2479,42 @@ class _AssistantPageState extends State<AssistantPage>
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
               ),
-              onPressed: () async {
-                final repo = locator<PatientRepository>();
-                await repo.saveClinicalNote(
-                  ClinicalNote(
-                    patientId: 1,
-                    visitType: 'General Consultation',
-                    content: noteController.text,
-                    authorName: 'Dr. Adeyemi',
-                    date: DateTime.now(),
-                  ),
-                );
+              onPressed: patientId <= 0
+                  ? null
+                  : () async {
+                      final repo = locator<PatientRepository>();
+                      await repo.saveClinicalNote(
+                        ClinicalNote(
+                          patientId: patientId,
+                          visitType: 'General Consultation',
+                          content: noteController.text.trim(),
+                          authorName: providerName,
+                          date: DateTime.now(),
+                        ),
+                      );
 
-                if (mounted) {
-                  context.read<ActivityBloc>().add(
-                    ActivityLogged(
-                      ActivityItem(
-                        title: 'Note added',
-                        subtitle: 'General Consultation • Chika Okafor',
-                        timestamp: DateTime.now(),
-                        category: ActivityCategory.notes,
-                        patientId: 1,
-                        patientName: 'Chika Okafor',
-                      ),
-                    ),
-                  );
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Clinical note successfully recorded for Chika Okafor.',
-                      ),
-                    ),
-                  );
-                }
-              },
+                      if (mounted) {
+                        context.read<ActivityBloc>().add(
+                          ActivityLogged(
+                            ActivityItem(
+                              title: 'Note added',
+                              subtitle: 'General Consultation • $patientName',
+                              timestamp: DateTime.now(),
+                              category: ActivityCategory.notes,
+                              patientId: patientId,
+                              patientName: patientName,
+                            ),
+                          ),
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Clinical note recorded for $patientName.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
             ),
           ),
         ],
@@ -2084,47 +2524,72 @@ class _AssistantPageState extends State<AssistantPage>
 
   // GenUI Component 4: Recent Activity List
   Widget _buildGenUiRecentActivity() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activePatient = _getActivePatient();
+
     return BlocBuilder<ActivityBloc, ActivityState>(
       builder: (context, state) {
-        final items = state is ActivityLoadSuccess
+        final allItems = state is ActivityLoadSuccess
             ? state.activities
             : <ActivityItem>[];
+        final items = activePatient != null
+            ? allItems.where((a) => a.patientId == activePatient.id).toList()
+            : allItems;
+        final visibleItems = items.isNotEmpty ? items : allItems;
+
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: isDark ? AppColors.darkSurface : Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.lightBorder),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Recent Actions',
-                style: AppTypography.titleSmall(color: AppColors.secondary),
+                activePatient != null
+                    ? 'Recent Activity — ${activePatient.name}'
+                    : 'Recent Clinical Activity',
+                style: AppTypography.titleSmall(
+                  color: isDark ? Colors.white : AppColors.secondary,
+                ),
               ),
               const SizedBox(height: 8),
-              ...items.take(3).map((item) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.check_circle_outline,
-                        color: AppColors.primary,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${item.title}: ${item.subtitle}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
+              if (visibleItems.isEmpty)
+                Text(
+                  'No recorded clinical actions yet.',
+                  style: AppTypography.bodySmall(
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                   ),
-                );
-              }),
+                )
+              else
+                ...visibleItems.take(4).map((item) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.check_circle_outline,
+                          color: AppColors.primary,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${item.title}: ${item.subtitle}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark ? Colors.white70 : AppColors.secondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
             ],
           ),
         );

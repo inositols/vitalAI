@@ -145,7 +145,25 @@ class GenUiFormattedText extends StatelessWidget {
         continue;
       }
 
-      // 4. Regular Paragraph with inline bold/italic
+      // 4. Markdown Headings (#, ##, ###)
+      if (line.startsWith('### ') || line.startsWith('## ') || line.startsWith('# ')) {
+        final headingText = line.replaceFirst(RegExp(r'^#{1,3}\s+'), '').trim();
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 4),
+            child: _buildInlineRichText(
+              headingText,
+              defaultStyle.copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: (defaultStyle.fontSize ?? 14.5) + 1.0,
+              ),
+            ),
+          ),
+        );
+        continue;
+      }
+
+      // 5. Regular Paragraph with inline bold/italic
       children.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -214,8 +232,8 @@ class GenUiFormattedText extends StatelessWidget {
       ));
     }
 
-    return RichText(
-      text: TextSpan(children: spans),
+    return Text.rich(
+      TextSpan(children: spans),
     );
   }
 }

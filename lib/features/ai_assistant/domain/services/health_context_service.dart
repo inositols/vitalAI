@@ -1,3 +1,4 @@
+import 'package:vitalai/core/clinical/services/clinical_decision_service.dart';
 import 'package:vitalai/features/patients/domain/repositories/patient_repository.dart';
 import 'package:vitalai/features/patients/data/models/patient_model.dart';
 import 'package:vitalai/features/vitals/domain/repositories/vitals_repository.dart';
@@ -5,15 +6,17 @@ import 'package:vitalai/features/vitals/data/models/vital_record.dart';
 import '../../data/models/health_context.dart';
 
 /// HealthContextService is responsible for gathering patient data,
-/// calculating recent vital trends, formatting AI health context payloads,
-/// and dynamically generating smart suggestions.
+/// calculating recent vital trends, running clinical acuity & safety scoring,
+/// formatting AI health context payloads, and generating clinician suggestions.
 class HealthContextService {
   final PatientRepository patientRepository;
   final VitalsRepository vitalsRepository;
+  final ClinicalDecisionService clinicalDecisionService;
 
   HealthContextService({
     required this.patientRepository,
     required this.vitalsRepository,
+    this.clinicalDecisionService = const ClinicalDecisionService(),
   });
 
   /// Builds a complete HealthContext payload for the given patient ID.
@@ -22,10 +25,12 @@ class HealthContextService {
     Duration dateWindow = const Duration(days: 30),
   }) async {
     final patients = await patientRepository.getPatients();
-    final patient = patients.cast<PatientModel?>().firstWhere(
-      (p) => p?.id == patientId,
-      orElse: () => patients.isNotEmpty ? patients.first : null,
-    );
+    final PatientModel? patient = patientId > 0
+        ? patients.cast<PatientModel?>().firstWhere(
+              (p) => p?.id == patientId,
+              orElse: () => null,
+            )
+        : (patients.isNotEmpty ? patients.first : null);
 
     final now = DateTime.now();
     final targetPatientId = patient?.id ?? patientId;
@@ -40,6 +45,7 @@ class HealthContextService {
         .toList();
 
     final targetVitals = windowVitals.isNotEmpty ? windowVitals : allVitals;
+    final latestRec = allVitals.isNotEmpty ? allVitals.last : null;
 
     // 1. Calculate metric trends
     final bpSystolic = _calculateTrend(targetVitals.map((v) => v.systolic).whereType<double>().toList());
@@ -78,7 +84,7 @@ class HealthContextService {
         ? patient.name.trim()
         : 'User';
 
-    return HealthContext(
+    final draftContext = HealthContext(
       patientId: targetPatientId,
       patientName: patientName,
       gender: patient?.gender ?? 'Other',
@@ -97,24 +103,61 @@ class HealthContextService {
       bmiTrend: bmi,
       recentSymptoms: symptoms,
       totalVitalsCount: targetVitals.length,
-      latestVitalDate: targetVitals.isNotEmpty ? targetVitals.last.dateTime : null,
+      latestVitalDate: latestRec?.dateTime,
+      recentRecords: List.unmodifiable(allVitals),
+      latestRecord: latestRec,
+    );
+
+    final assessment = clinicalDecisionService.evaluatePatient(
+      patient: patient,
+      context: draftContext,
+      latestRecord: latestRec,
+      history: allVitals,
+    );
+
+    return HealthContext(
+      patientId: draftContext.patientId,
+      patientName: draftContext.patientName,
+      gender: draftContext.gender,
+      age: draftContext.age,
+      medicalNotes: draftContext.medicalNotes,
+      conditions: draftContext.conditions,
+      allergies: draftContext.allergies,
+      medications: draftContext.medications,
+      bpSystolicTrend: draftContext.bpSystolicTrend,
+      bpDiastolicTrend: draftContext.bpDiastolicTrend,
+      glucoseTrend: draftContext.glucoseTrend,
+      pulseTrend: draftContext.pulseTrend,
+      spo2Trend: draftContext.spo2Trend,
+      tempTrend: draftContext.tempTrend,
+      weightTrend: draftContext.weightTrend,
+      bmiTrend: draftContext.bmiTrend,
+      recentSymptoms: draftContext.recentSymptoms,
+      totalVitalsCount: draftContext.totalVitalsCount,
+      latestVitalDate: draftContext.latestVitalDate,
+      recentRecords: draftContext.recentRecords,
+      latestRecord: draftContext.latestRecord,
+      clinicalAssessment: assessment,
     );
   }
 
-  /// Dynamically generates smart contextual question suggestions covering general health and vitals.
+  /// Dynamically generates smart clinician-oriented contextual suggestions.
   List<String> generateSmartSuggestions(HealthContext context) {
     final suggestions = <String>[];
+    final assessment = context.clinicalAssessment ??
+        clinicalDecisionService.evaluatePatient(
+          context: context,
+          latestRecord: context.latestRecord,
+          history: context.recentRecords,
+        );
 
-    // General Health & Wellness exploration
-    suggestions.add('What causes kidney stones and how to prevent them?');
-    suggestions.add('Explain HDL vs LDL cholesterol');
-    suggestions.add('How does intermittent fasting work?');
-    suggestions.add('What are the symptoms of appendicitis?');
-    suggestions.add('How to lower blood pressure naturally?');
+    if (assessment.alerts.isNotEmpty || assessment.acuityLevel != ClinicalAcuityLevel.low) {
+      suggestions.add('Assess clinical acuity & risk factors for ${context.patientName}');
+    }
 
     if (context.hasVitalsData) {
-      suggestions.add('Summarise my health this week');
-      suggestions.add('What changed in my recent readings?');
+      suggestions.add('Evaluate vitals against ${assessment.bpTarget.guidelineSource} targets');
+      suggestions.add('Draft SOAP clinical assessment note');
     }
 
     if (context.hasBpData) {
@@ -125,16 +168,21 @@ class HealthContextService {
       suggestions.add('Explain my glucose pattern');
     }
 
-    if (context.hasPulseData || context.hasSpo2Data) {
-      suggestions.add('Review my pulse and SpO₂ readings');
+    if (context.conditions.isNotEmpty) {
+      suggestions.add('Review ${context.conditions.first} guidelines & targets for ${context.patientName}');
     }
 
     if (context.hasMedications) {
+      suggestions.add('Check medication & allergy safety interactions');
       suggestions.add('Review my medication adherence');
     }
 
+    if (context.allergies.isNotEmpty) {
+      suggestions.add('Check drug safety with ${context.allergies.join(', ')} allergies');
+    }
+
     suggestions.add('Prepare questions for my doctor');
-    suggestions.add('Review my latest health report');
+    suggestions.add('Compare ACC/AHA vs NICE hypertension guidelines');
 
     return suggestions.toSet().toList(); // Remove duplicates while preserving order
   }

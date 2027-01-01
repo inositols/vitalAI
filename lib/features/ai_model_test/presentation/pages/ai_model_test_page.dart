@@ -60,12 +60,18 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       },
       builder: (context, state) {
         return Scaffold(
-          backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
+          backgroundColor: isDark
+              ? AppColors.darkBackground
+              : AppColors.lightBackground,
           appBar: AppBar(
             elevation: 0,
             title: const Row(
               children: [
-                Icon(Icons.biotech_rounded, color: AppColors.primaryLight, size: 22),
+                Icon(
+                  Icons.biotech_rounded,
+                  color: AppColors.primaryLight,
+                  size: 22,
+                ),
                 SizedBox(width: 8),
                 Text(
                   'AI Model Evaluation',
@@ -82,7 +88,10 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
             ],
           ),
           body: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -138,15 +147,24 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
   Widget _buildDisclaimerBanner(bool isDark) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: 10,
+      ),
       decoration: BoxDecoration(
         color: AppColors.glucoseVital.withValues(alpha: isDark ? 0.12 : 0.08),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.glucoseVital.withValues(alpha: 0.3)),
+        border: Border.all(
+          color: AppColors.glucoseVital.withValues(alpha: 0.3),
+        ),
       ),
       child: const Row(
         children: [
-          Icon(Icons.warning_amber_rounded, color: AppColors.glucoseVital, size: 20),
+          Icon(
+            Icons.warning_amber_rounded,
+            color: AppColors.glucoseVital,
+            size: 20,
+          ),
           SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -165,13 +183,19 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
   }
 
   /// Provider Selector Tabs (River AI vs Gemini)
-  Widget _buildProviderSelector(BuildContext context, ModelEvalState state, bool isDark) {
+  Widget _buildProviderSelector(
+    BuildContext context,
+    ModelEvalState state,
+    bool isDark,
+  ) {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : AppColors.lightContainer,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Row(
         children: [
@@ -183,7 +207,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               icon: Icons.flash_on_rounded,
               iconColor: const Color(0xFF06B6D4),
               isSelected: state.activeProviderKey == 'river',
-              onTap: () => context.read<ModelEvalBloc>().add(const ModelEvalProviderChanged('river')),
+              onTap: () => context.read<ModelEvalBloc>().add(
+                const ModelEvalProviderChanged('river'),
+              ),
               isDark: isDark,
             ),
           ),
@@ -192,11 +218,13 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
             child: _buildProviderTab(
               context: context,
               label: 'Google Gemini',
-              subtitle: 'gemini-3.8-flash',
+              subtitle: 'gemini-2.5-flash',
               icon: Icons.auto_awesome_rounded,
               iconColor: AppColors.primaryLight,
               isSelected: state.activeProviderKey == 'gemini',
-              onTap: () => context.read<ModelEvalBloc>().add(const ModelEvalProviderChanged('gemini')),
+              onTap: () => context.read<ModelEvalBloc>().add(
+                const ModelEvalProviderChanged('gemini'),
+              ),
               isDark: isDark,
             ),
           ),
@@ -239,7 +267,15 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: isSelected ? iconColor : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted), size: 18),
+            Icon(
+              icon,
+              color: isSelected
+                  ? iconColor
+                  : (isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted),
+              size: 18,
+            ),
             const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -250,15 +286,21 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                     fontSize: 13,
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                     color: isSelected
-                        ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
-                        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                        ? (isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary)
+                        : (isDark
+                              ? AppColors.darkTextSecondary
+                              : AppColors.lightTextSecondary),
                   ),
                 ),
                 Text(
                   subtitle,
                   style: TextStyle(
                     fontSize: 10,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    color: isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted,
                   ),
                 ),
               ],
@@ -270,7 +312,11 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
   }
 
   /// Scenario Chips horizontal scroll
-  Widget _buildScenarioChips(BuildContext context, ModelEvalState state, bool isDark) {
+  Widget _buildScenarioChips(
+    BuildContext context,
+    ModelEvalState state,
+    bool isDark,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -283,12 +329,17 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.5,
-                color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                color: isDark
+                    ? AppColors.darkTextMuted
+                    : AppColors.lightTextMuted,
               ),
             ),
             Text(
               '${ClinicalTestScenario.scenarios.length} scenarios',
-              style: const TextStyle(fontSize: 11, color: AppColors.primaryLight),
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.primaryLight,
+              ),
             ),
           ],
         ),
@@ -307,13 +358,17 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                 label: Text(scenario.category),
                 selected: isSelected,
                 selectedColor: AppColors.primary.withValues(alpha: 0.2),
-                backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightContainer,
+                backgroundColor: isDark
+                    ? AppColors.darkSurface
+                    : AppColors.lightContainer,
                 labelStyle: TextStyle(
                   fontSize: 12,
                   fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                   color: isSelected
                       ? AppColors.primaryLight
-                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                      : (isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
                 ),
                 side: BorderSide(
                   color: isSelected
@@ -321,7 +376,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                       : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
                 ),
                 onSelected: (_) {
-                  context.read<ModelEvalBloc>().add(ModelEvalScenarioSelected(scenario));
+                  context.read<ModelEvalBloc>().add(
+                    ModelEvalScenarioSelected(scenario),
+                  );
                 },
               );
             },
@@ -339,24 +396,36 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.flag_outlined, size: 16, color: AppColors.tertiaryLight),
+              const Icon(
+                Icons.flag_outlined,
+                size: 16,
+                color: AppColors.tertiaryLight,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   scenario.title,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
                 ),
               ),
               if (scenario.requestJson)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.secondary.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(4),
@@ -378,7 +447,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
             style: TextStyle(
               fontSize: 11.5,
               fontStyle: FontStyle.italic,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              color: isDark
+                  ? AppColors.darkTextMuted
+                  : AppColors.lightTextMuted,
             ),
           ),
           const SizedBox(height: 8),
@@ -389,7 +460,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary,
             ),
           ),
           const SizedBox(height: 4),
@@ -399,13 +472,22 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('✓ ', style: TextStyle(color: AppColors.secondary, fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text(
+                    '✓ ',
+                    style: TextStyle(
+                      color: AppColors.secondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   Expanded(
                     child: Text(
                       obj,
                       style: TextStyle(
                         fontSize: 11,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        color: isDark
+                            ? AppColors.darkTextMuted
+                            : AppColors.lightTextMuted,
                       ),
                     ),
                   ),
@@ -419,24 +501,34 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
   }
 
   /// Prompt & System Prompt Editor
-  Widget _buildPromptEditor(BuildContext context, ModelEvalState state, bool isDark) {
+  Widget _buildPromptEditor(
+    BuildContext context,
+    ModelEvalState state,
+    bool isDark,
+  ) {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Collapsible System Prompt Toggle
           InkWell(
-            onTap: () => setState(() => _isSystemPromptExpanded = !_isSystemPromptExpanded),
+            onTap: () => setState(
+              () => _isSystemPromptExpanded = !_isSystemPromptExpanded,
+            ),
             child: Row(
               children: [
                 Icon(
-                  _isSystemPromptExpanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded,
+                  _isSystemPromptExpanded
+                      ? Icons.keyboard_arrow_down_rounded
+                      : Icons.keyboard_arrow_right_rounded,
                   size: 20,
                   color: AppColors.primaryLight,
                 ),
@@ -462,15 +554,23 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               style: const TextStyle(fontSize: 12),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: isDark ? AppColors.darkCard : AppColors.lightBackground,
+                fillColor: isDark
+                    ? AppColors.darkCard
+                    : AppColors.lightBackground,
                 contentPadding: const EdgeInsets.all(10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                  borderSide: BorderSide(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
+                  ),
                 ),
               ),
               onChanged: (val) {
-                context.read<ModelEvalBloc>().add(ModelEvalFormUpdated(systemPrompt: val));
+                context.read<ModelEvalBloc>().add(
+                  ModelEvalFormUpdated(systemPrompt: val),
+                );
               },
             ),
           ],
@@ -492,7 +592,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                 tooltip: 'Clear Prompt',
                 onPressed: () {
                   _promptController.clear();
-                  context.read<ModelEvalBloc>().add(const ModelEvalFormUpdated(prompt: ''));
+                  context.read<ModelEvalBloc>().add(
+                    const ModelEvalFormUpdated(prompt: ''),
+                  );
                 },
               ),
             ],
@@ -503,17 +605,24 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
             maxLines: 6,
             style: const TextStyle(fontSize: 13, height: 1.4),
             decoration: InputDecoration(
-              hintText: 'Enter clinical question or fictional user telemetry...',
+              hintText:
+                  'Enter clinical question or fictional user telemetry...',
               filled: true,
-              fillColor: isDark ? AppColors.darkCard : AppColors.lightBackground,
+              fillColor: isDark
+                  ? AppColors.darkCard
+                  : AppColors.lightBackground,
               contentPadding: const EdgeInsets.all(12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppRadius.md),
-                borderSide: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                borderSide: BorderSide(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
               ),
             ),
             onChanged: (val) {
-              context.read<ModelEvalBloc>().add(ModelEvalFormUpdated(prompt: val));
+              context.read<ModelEvalBloc>().add(
+                ModelEvalFormUpdated(prompt: val),
+              );
             },
           ),
         ],
@@ -531,13 +640,17 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                 ? null
                 : () {
                     FocusScope.of(context).unfocus();
-                    context.read<ModelEvalBloc>().add(const ModelEvalExecuteRequested());
+                    context.read<ModelEvalBloc>().add(
+                      const ModelEvalExecuteRequested(),
+                    );
                   },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
               elevation: 2,
             ),
             child: Row(
@@ -547,14 +660,20 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                   const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
                 else ...[
                   const Icon(Icons.play_arrow_rounded, size: 20),
                   const SizedBox(width: 6),
                   Text(
                     'Evaluate with ${state.activeProviderKey == 'river' ? 'GLM-5.3-Flash' : 'Gemini'}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
                   ),
                 ],
               ],
@@ -573,7 +692,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: const Column(
         children: [
@@ -608,11 +729,19 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
         children: [
           const Row(
             children: [
-              Icon(Icons.error_outline_rounded, color: AppColors.error, size: 20),
+              Icon(
+                Icons.error_outline_rounded,
+                color: AppColors.error,
+                size: 20,
+              ),
               SizedBox(width: 8),
               Text(
                 'Evaluation Error',
-                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.error, fontSize: 14),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.error,
+                  fontSize: 14,
+                ),
               ),
             ],
           ),
@@ -631,7 +760,11 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
   }
 
   /// Result section displaying metrics, reasoning stream, text response, and GenUI card
-  Widget _buildResultView(BuildContext context, ModelEvalResult result, bool isDark) {
+  Widget _buildResultView(
+    BuildContext context,
+    ModelEvalResult result,
+    bool isDark,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -641,7 +774,8 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
         const SizedBox(height: AppSpacing.md),
 
         // Optional Model Clinical Reasoning Stream (Thinking Process)
-        if (result.reasoningContent != null && result.reasoningContent!.isNotEmpty)
+        if (result.reasoningContent != null &&
+            result.reasoningContent!.isNotEmpty)
           _buildReasoningCard(result.reasoningContent!, isDark),
 
         const SizedBox(height: AppSpacing.md),
@@ -654,7 +788,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.5,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              color: isDark
+                  ? AppColors.darkTextMuted
+                  : AppColors.lightTextMuted,
             ),
           ),
           const SizedBox(height: 8),
@@ -669,7 +805,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkSurface : Colors.white,
             borderRadius: BorderRadius.circular(AppRadius.lg),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -682,25 +820,36 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.primary.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       result.model,
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               SelectableText(
-                result.content.isNotEmpty ? result.content : '*(No final text generated - review reasoning stream)*',
+                result.content.isNotEmpty
+                    ? result.content
+                    : '*(No final text generated - review reasoning stream)*',
                 style: TextStyle(
                   fontSize: 13.5,
                   height: 1.55,
-                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  color: isDark
+                      ? AppColors.darkTextPrimary
+                      : AppColors.lightTextPrimary,
                 ),
               ),
             ],
@@ -711,7 +860,10 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
 
         // Raw Response Accordion
         ExpansionTile(
-          title: const Text('Raw API Payload', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          title: const Text(
+            'Raw API Payload',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
           children: [
             Container(
               width: double.infinity,
@@ -742,7 +894,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -756,7 +910,11 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
           _buildMetricPill(
             'FORMAT',
             result.isJson ? 'Valid JSON' : 'Text',
-            result.isJson ? AppColors.secondary : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+            result.isJson
+                ? AppColors.secondary
+                : (isDark
+                      ? AppColors.darkTextSecondary
+                      : AppColors.lightTextSecondary),
           ),
         ],
       ),
@@ -768,12 +926,20 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       children: [
         Text(
           label,
-          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.lightTextMuted),
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: AppColors.lightTextMuted,
+          ),
         ),
         const SizedBox(height: 2),
         Text(
           value,
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: valueColor),
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            color: valueColor,
+          ),
         ),
       ],
     );
@@ -786,14 +952,24 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
       decoration: BoxDecoration(
         color: const Color(0xFF8B5CF6).withValues(alpha: isDark ? 0.12 : 0.06),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.3)),
+        border: Border.all(
+          color: const Color(0xFF8B5CF6).withValues(alpha: 0.3),
+        ),
       ),
       child: ExpansionTile(
         initiallyExpanded: false,
-        leading: const Icon(Icons.psychology_outlined, color: Color(0xFFA78BFA), size: 20),
+        leading: const Icon(
+          Icons.psychology_outlined,
+          color: Color(0xFFA78BFA),
+          size: 20,
+        ),
         title: const Text(
           'Model Clinical Reasoning Chain',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFFA78BFA)),
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFFA78BFA),
+          ),
         ),
         subtitle: const Text(
           'Internal differential diagnosis & thinking stream',
@@ -807,7 +983,9 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               style: TextStyle(
                 fontSize: 12,
                 height: 1.45,
-                color: isDark ? const Color(0xFFE9D5FF) : const Color(0xFF6B21A8),
+                color: isDark
+                    ? const Color(0xFFE9D5FF)
+                    : const Color(0xFF6B21A8),
               ),
             ),
           ),
@@ -845,17 +1023,26 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
               children: [
                 const Row(
                   children: [
-                    Icon(Icons.settings_suggest_rounded, color: AppColors.primary),
+                    Icon(
+                      Icons.settings_suggest_rounded,
+                      color: AppColors.primary,
+                    ),
                     SizedBox(width: 8),
                     Text(
                       'River AI Configuration',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 SwitchListTile(
-                  title: const Text('Use Local Dev Proxy (Recommended)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  title: const Text(
+                    'Use Local Dev Proxy (Recommended)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
                   subtitle: const Text(
                     'Routes calls to river-eval proxy. Keeps API key completely outside client app.',
                     style: TextStyle(fontSize: 11),
@@ -867,7 +1054,10 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                 ),
                 const SizedBox(height: 10),
                 if (localUseProxy) ...[
-                  const Text('Proxy Server Endpoint URL', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Text(
+                    'Proxy Server Endpoint URL',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
                   const SizedBox(height: 4),
                   TextField(
                     controller: proxyController,
@@ -875,11 +1065,17 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                     decoration: const InputDecoration(
                       hintText: 'http://localhost:3001/api/chat',
                       border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
                     ),
                   ),
                 ] else ...[
-                  const Text('River API Key (Saved in Encrypted Storage)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Text(
+                    'River API Key (Saved in Encrypted Storage)',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
                   const SizedBox(height: 4),
                   TextField(
                     controller: keyController,
@@ -888,7 +1084,10 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                     decoration: const InputDecoration(
                       hintText: 'riv-...',
                       border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
                     ),
                   ),
                 ],
@@ -898,15 +1097,17 @@ class _AiModelTestPageState extends State<AiModelTestPage> {
                   child: ElevatedButton(
                     onPressed: () {
                       context.read<ModelEvalBloc>().add(
-                            ModelEvalConfigUpdated(
-                              useProxy: localUseProxy,
-                              proxyUrl: proxyController.text.trim(),
-                              apiKey: keyController.text.trim(),
-                            ),
-                          );
+                        ModelEvalConfigUpdated(
+                          useProxy: localUseProxy,
+                          proxyUrl: proxyController.text.trim(),
+                          apiKey: keyController.text.trim(),
+                        ),
+                      );
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('River AI configuration updated.')),
+                        const SnackBar(
+                          content: Text('River AI configuration updated.'),
+                        ),
                       );
                     },
                     style: ElevatedButton.styleFrom(

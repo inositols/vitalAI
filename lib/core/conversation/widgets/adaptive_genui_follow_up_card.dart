@@ -660,9 +660,112 @@ class _AdaptiveGenUiFollowUpCardState extends State<AdaptiveGenUiFollowUpCard> {
     );
   }
 
+  String _formatConfirmLabel(String key) {
+    switch (key) {
+      case 'name':
+        return 'Patient Name';
+      case 'patientName':
+        return 'Patient';
+      case 'age':
+        return 'Age';
+      case 'gender':
+        return 'Biological Sex';
+      case 'dateOfBirth':
+        return 'Date of Birth';
+      case 'phone':
+        return 'Phone';
+      case 'email':
+        return 'Email';
+      case 'complaint':
+        return 'Presenting Complaint';
+      case 'duration':
+        return 'Symptom Duration';
+      case 'medicalConditions':
+        return 'Disease Conditions';
+      case 'medications':
+        return 'Medications / Drugs';
+      case 'allergies':
+        return 'Allergies';
+      case 'systolic':
+        return 'Systolic BP';
+      case 'diastolic':
+        return 'Diastolic BP';
+      case 'pulseRate':
+        return 'Pulse Rate';
+      case 'bodyTemperature':
+        return 'Temperature';
+      case 'oxygenSaturation':
+        return 'Oxygen (SpO₂)';
+      case 'glucoseValue':
+        return 'Blood Glucose';
+      case 'glucoseMealContext':
+        return 'Glucose Timing';
+      case 'weight':
+        return 'Weight';
+      case 'height':
+        return 'Height';
+      case 'field':
+      case 'updatedField':
+        return 'Field';
+      case 'newValue':
+        return 'New Value';
+      case 'date':
+        return 'Date';
+      default:
+        return key;
+    }
+  }
+
+  String _formatConfirmValue(String key, dynamic val, Map<String, dynamic> meta) {
+    if (val is DateTime) {
+      return '${val.year}-${val.month.toString().padLeft(2, '0')}-${val.day.toString().padLeft(2, '0')}';
+    }
+    if (val is List) {
+      return val.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).join(', ');
+    }
+    switch (key) {
+      case 'systolic':
+      case 'diastolic':
+        return '$val mmHg';
+      case 'pulseRate':
+        return '$val bpm';
+      case 'bodyTemperature':
+        return '$val°${meta['tempUnit'] ?? 'C'}';
+      case 'oxygenSaturation':
+        return '$val%';
+      case 'glucoseValue':
+        return '$val ${meta['glucoseUnit'] ?? 'mg/dL'}';
+      case 'weight':
+        return '$val kg';
+      case 'height':
+        return '$val cm';
+      case 'age':
+        return '$val years';
+      default:
+        return val.toString();
+    }
+  }
+
   // 9. Explicit Confirmation Card (Consequential Actions)
   Widget _buildConfirmationCard(bool isDark) {
     final meta = widget.question.metadata;
+    const hiddenKeys = {
+      'patientId',
+      'isPatientAmbiguous',
+      'tempUnit',
+      'glucoseUnit',
+      'next_step',
+      'vital_selection',
+      'confirmed',
+    };
+    final visibleEntries = meta.entries.where((entry) {
+      if (entry.value == null) return false;
+      if (hiddenKeys.contains(entry.key) || entry.key.startsWith('skip_')) return false;
+      if (entry.value is String && (entry.value as String).trim().isEmpty) return false;
+      if (entry.value is List && (entry.value as List).isEmpty) return false;
+      return true;
+    }).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -688,23 +791,26 @@ class _AdaptiveGenUiFollowUpCardState extends State<AdaptiveGenUiFollowUpCard> {
                 ],
               ),
               const SizedBox(height: 10),
-              ...meta.entries.map((entry) {
-                if (entry.value == null) return const SizedBox.shrink();
+              ...visibleEntries.map((entry) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${entry.key}: ',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? Colors.white70 : AppColors.secondary,
+                      SizedBox(
+                        width: 128,
+                        child: Text(
+                          '${_formatConfirmLabel(entry.key)}: ',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white70 : AppColors.secondary,
+                          ),
                         ),
                       ),
                       Expanded(
                         child: Text(
-                          entry.value.toString(),
+                          _formatConfirmValue(entry.key, entry.value, meta),
                           style: TextStyle(
                             fontSize: 13,
                             color: isDark ? Colors.white : AppColors.secondaryDark,

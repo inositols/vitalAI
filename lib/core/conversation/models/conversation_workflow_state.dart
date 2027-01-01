@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../features/ai_assistant/data/models/chat_message.dart';
 import '../../../../features/patients/data/models/patient_model.dart';
 import 'conversation_intent.dart';
 import 'follow_up_question.dart';
@@ -17,9 +18,12 @@ class ConversationWorkflowState extends Equatable {
   final List<FollowUpOption> availableOptions;
   final String lastUserUtterance;
   final List<Map<String, dynamic>> history;
+  final List<ChatMessage> chatHistory;
   final bool isExecuting;
   final bool isConfirmed;
   final dynamic executionResult;
+  final String? executionSummary;
+  final Map<String, dynamic> executionMetadata;
   final String? errorMessage;
   final DateTime updatedAt;
 
@@ -34,9 +38,12 @@ class ConversationWorkflowState extends Equatable {
     this.availableOptions = const [],
     this.lastUserUtterance = '',
     this.history = const [],
+    this.chatHistory = const [],
     this.isExecuting = false,
     this.isConfirmed = false,
     this.executionResult,
+    this.executionSummary,
+    this.executionMetadata = const {},
     this.errorMessage,
     DateTime? updatedAt,
   }) : updatedAt = updatedAt ?? DateTime.now();
@@ -57,9 +64,12 @@ class ConversationWorkflowState extends Equatable {
     List<FollowUpOption>? availableOptions,
     String? lastUserUtterance,
     List<Map<String, dynamic>>? history,
+    List<ChatMessage>? chatHistory,
     bool? isExecuting,
     bool? isConfirmed,
     dynamic executionResult,
+    String? executionSummary,
+    Map<String, dynamic>? executionMetadata,
     String? errorMessage,
     bool clearErrorMessage = false,
   }) {
@@ -74,9 +84,12 @@ class ConversationWorkflowState extends Equatable {
       availableOptions: availableOptions ?? this.availableOptions,
       lastUserUtterance: lastUserUtterance ?? this.lastUserUtterance,
       history: history ?? this.history,
+      chatHistory: chatHistory ?? this.chatHistory,
       isExecuting: isExecuting ?? this.isExecuting,
       isConfirmed: isConfirmed ?? this.isConfirmed,
       executionResult: executionResult ?? this.executionResult,
+      executionSummary: executionSummary ?? this.executionSummary,
+      executionMetadata: executionMetadata ?? this.executionMetadata,
       errorMessage: clearErrorMessage ? null : (errorMessage ?? this.errorMessage),
       updatedAt: DateTime.now(),
     );
@@ -90,6 +103,18 @@ class ConversationWorkflowState extends Equatable {
       final val = parameters[field];
       if (val == null) return false;
       if (val is String && val.trim().isEmpty) return false;
+    }
+    if (intent == ConversationIntent.recordVitals) {
+      final hasSys = parameters['systolic'] != null;
+      final hasDia = parameters['diastolic'] != null;
+      if (hasSys != hasDia) return false;
+      final hasAnyVital = (hasSys && hasDia) ||
+          parameters['pulseRate'] != null ||
+          parameters['bodyTemperature'] != null ||
+          parameters['oxygenSaturation'] != null ||
+          parameters['glucoseValue'] != null ||
+          parameters['weight'] != null;
+      if (!hasAnyVital) return false;
     }
     return validationErrors.isEmpty;
   }
@@ -112,9 +137,12 @@ class ConversationWorkflowState extends Equatable {
         availableOptions,
         lastUserUtterance,
         history,
+        chatHistory,
         isExecuting,
         isConfirmed,
         executionResult,
+        executionSummary,
+        executionMetadata,
         errorMessage,
       ];
 }

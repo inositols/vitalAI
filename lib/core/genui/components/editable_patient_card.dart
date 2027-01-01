@@ -32,6 +32,22 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
   late final TextEditingController _complaintController;
   late final TextEditingController _durationController;
   late final TextEditingController _bpController;
+  late final TextEditingController _conditionsController;
+  late final TextEditingController _medicationsController;
+  late final TextEditingController _allergiesController;
+
+  String _listToText(dynamic value) {
+    if (value is List) return value.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).join(', ');
+    return value?.toString().trim() ?? '';
+  }
+
+  List<String> _textToList(String text) {
+    return text
+        .split(RegExp(r'\s*,\s*'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
 
   @override
   void initState() {
@@ -42,6 +58,9 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
     _complaintController = TextEditingController(text: data['complaint']?.toString() ?? data['chiefComplaint']?.toString() ?? '');
     _durationController = TextEditingController(text: data['duration']?.toString() ?? '');
     _bpController = TextEditingController(text: data['bloodPressure']?.toString() ?? data['bp']?.toString() ?? '');
+    _conditionsController = TextEditingController(text: _listToText(data['medicalConditions'] ?? data['conditions']));
+    _medicationsController = TextEditingController(text: _listToText(data['medications'] ?? data['drugs']));
+    _allergiesController = TextEditingController(text: _listToText(data['allergies']));
   }
 
   @override
@@ -51,6 +70,9 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
     _complaintController.dispose();
     _durationController.dispose();
     _bpController.dispose();
+    _conditionsController.dispose();
+    _medicationsController.dispose();
+    _allergiesController.dispose();
     super.dispose();
   }
 
@@ -62,6 +84,12 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
       'complaint': _complaintController.text.trim(),
       'duration': _durationController.text.trim(),
       'bloodPressure': _bpController.text.trim(),
+      if (_conditionsController.text.trim().isNotEmpty)
+        'medicalConditions': _textToList(_conditionsController.text),
+      if (_medicationsController.text.trim().isNotEmpty)
+        'medications': _textToList(_medicationsController.text),
+      if (_allergiesController.text.trim().isNotEmpty)
+        'allergies': _textToList(_allergiesController.text),
     });
   }
 
@@ -73,6 +101,14 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
     final complaint = data['complaint']?.toString().trim() ?? data['chiefComplaint']?.toString().trim();
     final duration = data['duration']?.toString().trim();
     final bp = data['bloodPressure']?.toString().trim() ?? data['bp']?.toString().trim();
+    final conditionsText = _listToText(data['medicalConditions'] ?? data['conditions']);
+    final medicationsText = _listToText(data['medications'] ?? data['drugs']);
+    final allergiesText = _listToText(data['allergies']);
+    final tempText = (data['temperature'] ?? data['bodyTemperature'])?.toString().trim();
+    final spo2Text = (data['spo2'] ?? data['oxygenSaturation'])?.toString().trim();
+    final glucoseText = (data['glucose'] ?? data['glucoseValue'])?.toString().trim();
+    final pulseText = (data['pulse'] ?? data['pulseRate'])?.toString().trim();
+    final weightText = data['weight']?.toString().trim();
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -145,6 +181,14 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
             _buildFieldRow('Complaint', complaint),
             _buildFieldRow('Duration', duration),
             _buildFieldRow('Blood Pressure', bp != null && bp.isNotEmpty ? '$bp mmHg' : null),
+            if (conditionsText.isNotEmpty) _buildFieldRow('Conditions', conditionsText),
+            if (medicationsText.isNotEmpty) _buildFieldRow('Medications', medicationsText),
+            if (allergiesText.isNotEmpty) _buildFieldRow('Allergies', allergiesText),
+            if (pulseText != null && pulseText.isNotEmpty) _buildFieldRow('Pulse / HR', '$pulseText bpm'),
+            if (tempText != null && tempText.isNotEmpty) _buildFieldRow('Temperature', '$tempText °C'),
+            if (spo2Text != null && spo2Text.isNotEmpty) _buildFieldRow('SpO₂', '$spo2Text%'),
+            if (glucoseText != null && glucoseText.isNotEmpty) _buildFieldRow('Glucose', '$glucoseText mg/dL'),
+            if (weightText != null && weightText.isNotEmpty) _buildFieldRow('Weight', '$weightText kg'),
           ] else ...[
             _buildEditField('Name', _nameController),
             const SizedBox(height: 8),
@@ -155,6 +199,12 @@ class _EditablePatientCardState extends State<EditablePatientCard> {
             _buildEditField('Duration', _durationController),
             const SizedBox(height: 8),
             _buildEditField('Blood Pressure (e.g. 118/76)', _bpController),
+            const SizedBox(height: 8),
+            _buildEditField('Disease Conditions (comma-separated)', _conditionsController),
+            const SizedBox(height: 8),
+            _buildEditField('Medications / Drugs (comma-separated)', _medicationsController),
+            const SizedBox(height: 8),
+            _buildEditField('Allergies (comma-separated)', _allergiesController),
             const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerRight,

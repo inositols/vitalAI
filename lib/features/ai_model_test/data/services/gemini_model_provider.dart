@@ -13,7 +13,7 @@ class GeminiModelProvider implements AiModelProvider {
   String get providerName => 'Google Gemini';
 
   @override
-  String get modelName => 'gemini-3.8-flash';
+  String get modelName => 'gemini-2.5-flash';
 
   @override
   bool get isConfigured => _aiService.isConfigured;
@@ -35,11 +35,15 @@ class GeminiModelProvider implements AiModelProvider {
         combinedPrompt.writeln('---');
       }
       if (requestJson) {
-        combinedPrompt.writeln('Output strictly valid JSON with no markdown wrapping.');
+        combinedPrompt.writeln(
+          'Output strictly valid JSON with no markdown wrapping.',
+        );
       }
       combinedPrompt.writeln(prompt);
 
-      final responseText = await _aiService.askAssistant(combinedPrompt.toString());
+      final responseText = await _aiService.askAssistant(
+        combinedPrompt.toString(),
+      );
       stopwatch.stop();
 
       final latency = stopwatch.elapsedMilliseconds;

@@ -77,6 +77,10 @@ dependencies:
   equatable: ^2.0.5
   uuid: ^4.4.0
   http: ^1.2.2
+  sqflite: ^2.4.2
+  path: ^1.9.1
+  ana_listener:
+    path: packages/ana_listener
   # Storybook Component Isolation
   widgetbook: ^3.7.0
   font_awesome_flutter: ^11.0.0
@@ -108,6 +112,9 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/licenses/
+    - assets/speech/
+    - assets/dictionary/
 
 dependency_overrides:
   analyzer: 5.13.0

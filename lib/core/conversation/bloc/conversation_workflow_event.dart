@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../features/ai_assistant/data/models/chat_message.dart';
 import '../../../../features/patients/data/models/patient_model.dart';
 
 abstract class ConversationWorkflowEvent extends Equatable {
@@ -12,14 +13,18 @@ abstract class ConversationWorkflowEvent extends Equatable {
 class ConversationUtteranceSubmitted extends ConversationWorkflowEvent {
   final String utterance;
   final List<PatientModel> existingPatients;
+  final PatientModel? activePatient;
+  final List<ChatMessage> chatHistory;
 
   const ConversationUtteranceSubmitted(
     this.utterance, {
     this.existingPatients = const [],
+    this.activePatient,
+    this.chatHistory = const [],
   });
 
   @override
-  List<Object?> get props => [utterance, existingPatients];
+  List<Object?> get props => [utterance, existingPatients, activePatient, chatHistory];
 }
 
 /// User tapped an option or submitted an answer via interactive GenUI component.
@@ -27,15 +32,19 @@ class ConversationOptionSelected extends ConversationWorkflowEvent {
   final String field;
   final dynamic value;
   final List<PatientModel> existingPatients;
+  final PatientModel? activePatient;
+  final List<ChatMessage> chatHistory;
 
   const ConversationOptionSelected(
     this.field,
     this.value, {
     this.existingPatients = const [],
+    this.activePatient,
+    this.chatHistory = const [],
   });
 
   @override
-  List<Object?> get props => [field, value, existingPatients];
+  List<Object?> get props => [field, value, existingPatients, activePatient, chatHistory];
 }
 
 /// User explicitly selected a patient from disambiguation or search results.

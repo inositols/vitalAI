@@ -29,6 +29,7 @@ class _VitalInputCardState extends State<VitalInputCard> {
   late final TextEditingController _tempCtrl;
   late final TextEditingController _spo2Ctrl;
   late final TextEditingController _respCtrl;
+  late final TextEditingController _glucoseCtrl;
   late final TextEditingController _weightCtrl;
   late final TextEditingController _heightCtrl;
 
@@ -44,6 +45,7 @@ class _VitalInputCardState extends State<VitalInputCard> {
     _tempCtrl = TextEditingController(text: d['temperature']?.toString() ?? d['temp']?.toString() ?? '');
     _spo2Ctrl = TextEditingController(text: d['spo2']?.toString() ?? d['oxygenSaturation']?.toString() ?? '');
     _respCtrl = TextEditingController(text: d['respiratoryRate']?.toString() ?? d['rr']?.toString() ?? '');
+    _glucoseCtrl = TextEditingController(text: d['glucose']?.toString() ?? d['glucoseValue']?.toString() ?? '');
     _weightCtrl = TextEditingController(text: d['weight']?.toString() ?? '');
     _heightCtrl = TextEditingController(text: d['height']?.toString() ?? '');
   }
@@ -56,6 +58,7 @@ class _VitalInputCardState extends State<VitalInputCard> {
     _tempCtrl.dispose();
     _spo2Ctrl.dispose();
     _respCtrl.dispose();
+    _glucoseCtrl.dispose();
     _weightCtrl.dispose();
     _heightCtrl.dispose();
     super.dispose();
@@ -100,6 +103,37 @@ class _VitalInputCardState extends State<VitalInputCard> {
       }
     }
 
+    final glucoseStr = _glucoseCtrl.text.trim();
+    if (glucoseStr.isNotEmpty) {
+      final glucose = double.tryParse(glucoseStr);
+      if (glucose != null && (glucose < 20 || glucose > 800)) {
+        setState(() => _validationError = 'Blood glucose ($glucose mg/dL) is outside plausible range (20–800 mg/dL).');
+        return false;
+      }
+    }
+
+    final spo2Str = _spo2Ctrl.text.trim();
+    if (spo2Str.isNotEmpty) {
+      final spo2 = double.tryParse(spo2Str);
+      if (spo2 != null && (spo2 < 50 || spo2 > 100)) {
+        setState(() => _validationError = 'SpO₂ ($spo2%) must be between 50% and 100%.');
+        return false;
+      }
+    }
+
+    final hasAny = sysStr.isNotEmpty ||
+        diaStr.isNotEmpty ||
+        pulseStr.isNotEmpty ||
+        tempStr.isNotEmpty ||
+        spo2Str.isNotEmpty ||
+        _respCtrl.text.trim().isNotEmpty ||
+        glucoseStr.isNotEmpty ||
+        _weightCtrl.text.trim().isNotEmpty;
+    if (!hasAny) {
+      setState(() => _validationError = 'Please enter at least one vital sign measurement.');
+      return false;
+    }
+
     setState(() => _validationError = null);
     return true;
   }
@@ -116,6 +150,7 @@ class _VitalInputCardState extends State<VitalInputCard> {
       if (_tempCtrl.text.isNotEmpty) 'temperature': double.tryParse(_tempCtrl.text),
       if (_spo2Ctrl.text.isNotEmpty) 'spo2': double.tryParse(_spo2Ctrl.text),
       if (_respCtrl.text.isNotEmpty) 'respiratoryRate': double.tryParse(_respCtrl.text),
+      if (_glucoseCtrl.text.isNotEmpty) 'glucoseValue': double.tryParse(_glucoseCtrl.text),
       if (_weightCtrl.text.isNotEmpty) 'weight': double.tryParse(_weightCtrl.text),
       if (_heightCtrl.text.isNotEmpty) 'height': double.tryParse(_heightCtrl.text),
       'recordedAt': DateTime.now().toIso8601String(),
@@ -203,7 +238,7 @@ class _VitalInputCardState extends State<VitalInputCard> {
             ],
           ),
           const SizedBox(height: 10),
-          // SpO2 & Resp Rate Row
+          // SpO2 & Glucose Row
           Row(
             children: [
               Expanded(
@@ -211,21 +246,32 @@ class _VitalInputCardState extends State<VitalInputCard> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _buildMetricField('Resp. Rate', 'breaths/min', _respCtrl),
+                child: _buildMetricField('Blood Glucose', 'mg/dL', _glucoseCtrl),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          // Weight & Height Row
+          // Resp Rate & Weight Row
           Row(
             children: [
               Expanded(
-                child: _buildMetricField('Weight', 'kg', _weightCtrl),
+                child: _buildMetricField('Resp. Rate', 'breaths/min', _respCtrl),
               ),
               const SizedBox(width: 10),
               Expanded(
+                child: _buildMetricField('Weight', 'kg', _weightCtrl),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Height Row
+          Row(
+            children: [
+              Expanded(
                 child: _buildMetricField('Height', 'cm', _heightCtrl),
               ),
+              const SizedBox(width: 10),
+              const Spacer(),
             ],
           ),
           if (_validationError != null) ...[

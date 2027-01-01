@@ -294,8 +294,12 @@ class _SettingsPageState extends State<SettingsPage> {
                             icon: Icons.key_rounded,
                             iconBg: const Color(0xFFFEF3C7),
                             iconColor: const Color(0xFFD97706),
-                            title: 'Gemini AI API Key',
-                            subtitle: settingsState.apiKey.isNotEmpty ? '✓ Live Gemini AI Connected' : 'Configure API Key',
+                            title: 'AI Provider API Key',
+                            subtitle: settingsState.apiKey.trim().isEmpty
+                                ? 'Configure River AI or Gemini Key'
+                                : (settingsState.apiKey.trim().startsWith('rv_')
+                                    ? '✓ Live River AI Connected'
+                                    : '✓ Live Gemini AI Connected'),
                             onTap: () => _openApiKeyDialog(context, settingsState.apiKey),
                           ),
                           _buildDivider(isDark),

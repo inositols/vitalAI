@@ -30,7 +30,10 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
     on<AiAssistantClearAll>(_onClearAll);
     on<AiAssistantTriggerQuickAction>(_onTriggerQuickAction);
     on<AiAssistantSyncPending>(_onSyncPending);
+    on<AiAssistantAnswerFollowUp>(_onAnswerFollowUp);
   }
+
+  final Map<String, dynamic> _answeredFollowUps = {};
 
   Future<void> _onInit(AiAssistantInit event, Emitter<AiAssistantState> emit) async {
     _currentPatientId = event.patientId;
@@ -96,7 +99,8 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
       status: 'synced',
     );
 
-    var updatedMessages = List<ChatMessage>.from(currentState.activeConversation.messages)..add(userMessage);
+    final priorHistory = List<ChatMessage>.from(currentState.activeConversation.messages);
+    var updatedMessages = List<ChatMessage>.from(priorHistory)..add(userMessage);
     String title = currentState.activeConversation.title;
     if (currentState.activeConversation.messages.length <= 1) {
       title = event.content.length > 30 ? '${event.content.substring(0, 27)}...' : event.content;
@@ -117,16 +121,58 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
       isGenerating: true,
     ));
 
-    final responseText = await aiService.askAssistant(
-      event.content,
-      healthContext: freshContext,
-      history: updatedMessages,
-    );
+    final aiMessageId = _uuid.v4();
+    String latestResponseText = '';
+    int lastEmittedLength = 0;
+
+    try {
+      await for (final partial in aiService.askAssistantStream(
+        event.content,
+        healthContext: freshContext,
+        history: priorHistory,
+        answeredFollowUps: _answeredFollowUps.isNotEmpty ? _answeredFollowUps : null,
+      )) {
+        if (partial.isEmpty) continue;
+        latestResponseText = partial;
+        if (partial.length - lastEmittedLength >= 36 || partial.endsWith('\n')) {
+          lastEmittedLength = partial.length;
+          final streamingAiMsg = ChatMessage(
+            id: aiMessageId,
+            conversationId: updatedConv.id,
+            sender: 'ai',
+            content: partial,
+            timestamp: DateTime.now(),
+            status: 'streaming',
+          );
+          final streamingList = List<ChatMessage>.from(updatedMessages)..add(streamingAiMsg);
+          final streamingConv = updatedConv.copyWith(messages: streamingList, updatedAt: DateTime.now());
+          emit(currentState.copyWith(
+            activeConversation: streamingConv,
+            conversations: currentState.conversations.map((c) => c.id == streamingConv.id ? streamingConv : c).toList(),
+            healthContext: freshContext,
+            smartSuggestions: suggestions,
+            isGenerating: true,
+          ));
+        }
+      }
+    } catch (_) {
+      // Fallback gracefully below if stream errors
+    }
+
+    if (latestResponseText.trim().isEmpty) {
+      latestResponseText = await aiService.askAssistant(
+        event.content,
+        healthContext: freshContext,
+        history: priorHistory,
+        answeredFollowUps: _answeredFollowUps.isNotEmpty ? _answeredFollowUps : null,
+      );
+    }
+
     final aiMessage = ChatMessage(
-      id: _uuid.v4(),
+      id: aiMessageId,
       conversationId: updatedConv.id,
       sender: 'ai',
-      content: responseText,
+      content: latestResponseText,
       timestamp: DateTime.now(),
       status: 'synced',
     );
@@ -143,6 +189,14 @@ class AiAssistantBloc extends Bloc<AiAssistantEvent, AiAssistantState> {
       smartSuggestions: suggestions,
       isGenerating: false,
     ));
+  }
+
+  Future<void> _onAnswerFollowUp(
+    AiAssistantAnswerFollowUp event,
+    Emitter<AiAssistantState> emit,
+  ) async {
+    _answeredFollowUps[event.questionId] = event.answer;
+    add(AiAssistantSendMessage(event.answer.toString()));
   }
 
   Future<void> _onRetryMessage(AiAssistantRetryMessage event, Emitter<AiAssistantState> emit) async {
